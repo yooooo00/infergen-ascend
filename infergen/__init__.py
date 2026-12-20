@@ -19,12 +19,12 @@ def shape(n):
 
 def _rebind_module_tensors(gm, orig_params, orig_buffers, orig_device):
     """Rebind meta-exported parameters/buffers back to original device tensors."""
-    for name, _ in list(gm.named_parameters()):
+    for name, _ in list(gm.named_parameters(remove_duplicate=False)):
         if name in orig_params:
             parent_name, _, attr = name.rpartition(".")
             parent = gm.get_submodule(parent_name) if parent_name else gm
             parent._parameters[attr] = orig_params[name]
-    for name, _ in list(gm.named_buffers()):
+    for name, _ in list(gm.named_buffers(remove_duplicate=False)):
         if name in orig_buffers:
             parent_name, _, attr = name.rpartition(".")
             parent = gm.get_submodule(parent_name) if parent_name else gm
@@ -72,21 +72,28 @@ def export(source, args):
         ).module()
 
     orig_device = args[0].device
-    orig_params = dict(source.named_parameters())
-    orig_buffers = dict(source.named_buffers())
+    orig_params = dict(source.named_parameters(remove_duplicate=False))
+    orig_buffers = dict(source.named_buffers(remove_duplicate=False))
     saved_p, saved_b = {}, {}
+    meta_p_map, meta_b_map = {}, {}
     for mod in source.modules():
         for k, v in list(mod._parameters.items()):
             if v is not None:
                 saved_p[(mod, k)] = v
-                mod._parameters[k] = torch.nn.Parameter(
-                    torch.empty(v.shape, dtype=v.dtype, device="meta"),
-                    requires_grad=False,
-                )
+                vid = id(v)
+                if vid not in meta_p_map:
+                    meta_p_map[vid] = torch.nn.Parameter(
+                        torch.empty(v.shape, dtype=v.dtype, device="meta"),
+                        requires_grad=False,
+                    )
+                mod._parameters[k] = meta_p_map[vid]
         for k, v in list(mod._buffers.items()):
             if v is not None:
                 saved_b[(mod, k)] = v
-                mod._buffers[k] = torch.empty(v.shape, dtype=v.dtype, device="meta")
+                vid = id(v)
+                if vid not in meta_b_map:
+                    meta_b_map[vid] = torch.empty(v.shape, dtype=v.dtype, device="meta")
+                mod._buffers[k] = meta_b_map[vid]
     meta_args = tuple(
         torch.empty(a.shape, dtype=a.dtype, device="meta") for a in args
     )

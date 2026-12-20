@@ -1,13 +1,13 @@
-"""Benchmark small-model acceleration regimes matching user's Ascend projects.
+"""Benchmark small-model acceleration regimes on Ascend NPU / CUDA / CPU.
 
-Three representative architectures:
-  1. FireRedAED-Small (mirrors FireRedASR-NPU Encoder-Decoder TransformerDecoder)
-     Compares: Full-Prefix Recompute vs Handwritten KV-Step (route1) vs
+Three representative synthetic architectures:
+  1. FireRedAED-Small (Encoder-Decoder TransformerDecoder)
+     Compares: Full-Prefix Recompute vs Handwritten Incremental KV-Cache vs
                InferGen-Ascend (Eager) vs InferGen-Ascend (Graph-Captured)
-  2. CosyQwen-Small (mirrors CosyVoice2-0.5B / Qwen3-0.6B GQA + SwiGLU LM)
+  2. CosyQwen-Small (GQA + SwiGLU Decoder-only LM)
      Compares: Full-Prefix Recompute vs InferGen-Ascend (Eager) vs
                InferGen-Ascend (Graph-Captured) across lengths & batch sizes.
-  3. HybridConv-Small (mirrors LFM2.5-450M / Nemotron short-conv + attn hybrid)
+  3. HybridConv-Small (short-conv + attention hybrid)
      Compares: Full-Prefix Recompute vs InferGen-Ascend (Eager) and reports
                constant O(w) conv state memory vs linear O(t) KV growth.
 
@@ -35,7 +35,7 @@ from infergen.ascend import StaticKVCacheDecodeRunner, empty_cache, get_device, 
 
 
 # ---------------------------------------------------------------------------
-# 1. FireRedAED-Small (Encoder-Decoder, mirroring FireRedASR-NPU route1)
+# 1. FireRedAED-Small (Encoder-Decoder with handwritten KV-cache baseline)
 # ---------------------------------------------------------------------------
 class AEDLayer(nn.Module):
     def __init__(self, d_model: int, n_heads: int, ff_dim: int):
@@ -85,7 +85,7 @@ class AEDLayer(nn.Module):
         enc_k: torch.Tensor,
         enc_v: torch.Tensor,
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Handwritten route1-style incremental step."""
+        """Handwritten incremental KV-cache baseline step."""
         b, t, d = x.shape
         h = F.rms_norm(x, (d,), self.n1_w, 1e-6)
         q, k, v = self.self_qkv(h).split([d, d, d], dim=-1)

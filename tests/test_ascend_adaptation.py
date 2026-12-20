@@ -335,6 +335,60 @@ def test_ascend_fx_fusions(dev):
     )
 
 
+def test_review_edge_cases(dev):
+    torch.manual_seed(7)
+
+    # 1) RMSNorm with eps=None must NOT be rewritten to eps=1e-6.
+    class DefaultEpsRMSNormLM(nn.Module):
+        def __init__(self, vocab=64, d=32):
+            super().__init__()
+            self.emb = nn.Embedding(vocab, d)
+            self.norm = nn.RMSNorm(d)  # eps=None by default
+            self.head = nn.Linear(d, vocab, bias=False)
+
+        def forward(self, ids):
+            return self.head(self.norm(self.emb(ids)))
+
+    m_eps = DefaultEpsRMSNormLM().to(dev).eval()
+    ex = torch.randint(64, (2, 11), device=dev)
+    eng_eps = infergen.compile(m_eps, (ex,))
+    fused_eps, eps_stats = ascend.fuse_ascend_engine(eng_eps)
+    assert eps_stats["rmsnorm_fused"] == 0, eps_stats
+
+    # 2) StaticKVCacheDecodeRunner must reject unsupported slot kinds (e.g. latent).
+    class _DummyEngine:
+        slots = [("latent", "k_latent")]
+        graph = eng_eps.graph
+
+    try:
+        StaticKVCacheDecodeRunner(_DummyEngine(), max_len=32, use_graph=False)
+        raise AssertionError("Expected NotImplementedError for latent slot")
+    except NotImplementedError:
+        pass
+
+    # 3) StaticKVCacheDecodeRunner input validation (prefill order, batch check, num_steps=0).
+    lm = CosyQwenStyleLM(vocab=64, d_model=32, n_layers=1, n_q=4, n_kv=2).to(dev).eval()
+    eng = infergen.compile(lm, (ex,))
+    runner = StaticKVCacheDecodeRunner(eng, max_len=32, use_graph=False)
+    try:
+        runner.step_one(torch.zeros((2, 1), dtype=torch.long, device=dev))
+        raise AssertionError("Expected RuntimeError when step_one called before prefill")
+    except RuntimeError:
+        pass
+
+    pre = runner.prefill(ex[:, :6].contiguous())
+    first = pre[:, -1].argmax(-1, keepdim=True)
+    empty = runner.decode_tokens(first, num_steps=0)
+    assert empty.shape == (2, 0), empty.shape
+    try:
+        runner.step_one(torch.zeros((1, 1), dtype=torch.long, device=dev))
+        raise AssertionError("Expected ValueError on batch size mismatch")
+    except ValueError:
+        pass
+
+    print("[PASS] Edge-case regressions (eps=None, latent rejection, runner guards)")
+
+
 def main():
     dev = get_device()
     print(f"Running Ascend adaptation tests on device: {dev}")
@@ -343,6 +397,7 @@ def main():
     test_cross_attn_invariant_hoisting(dev)
     test_static_runner_gqa(dev)
     test_ascend_fx_fusions(dev)
+    test_review_edge_cases(dev)
     print("ALL ASCEND ADAPTATION TESTS PASSED")
 
 

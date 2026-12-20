@@ -34,10 +34,14 @@ else
 fi
 
 dev_args=()
+mounted_devs=()
+seen_devs=" "
 # Common Ascend character devices + A2/A3 (/dev/devmm_svm) + A5 (/dev/ummu*, /dev/uburma*).
-for dev in "/dev/davinci${NPU_ID}" /dev/davinci_manager /dev/hisi_hdc /dev/devmm_svm /dev/ummu /dev/uburma /dev/ummu/* /dev/uburma/*; do
-  if [[ -c "$dev" ]]; then
+for dev in "/dev/davinci${NPU_ID}" /dev/davinci_manager /dev/hisi_hdc /dev/devmm_svm /dev/ummu* /dev/uburma* /dev/ummu/* /dev/uburma/*; do
+  if [[ -c "$dev" && "$seen_devs" != *" $dev "* ]]; then
+    seen_devs+="$dev "
     dev_args+=(--device "$dev:$dev")
+    mounted_devs+=("$dev")
   fi
 done
 
@@ -64,16 +68,16 @@ case "'"$MODE"'" in
     python3 tests/test_ascend_adaptation.py
     ;;
   small)
-    python3 benchmarks/bench_small_models.py --preset npu --device npu --dtype bf16 --out benchmarks/npu_small_results.json
+    python3 benchmarks/bench_small_models.py --preset npu --device npu --dtype bf16 --out /workspace_out/npu_small_results.json
     ;;
   bench)
-    python3 benchmarks/bench_ascend_comprehensive.py --device npu --dtype bf16 --out benchmarks/npu_comprehensive.json
+    python3 benchmarks/bench_ascend_comprehensive.py --device npu --dtype bf16 --out /workspace_out/npu_comprehensive.json
     ;;
   all)
     python3 tests/rules.py
     python3 tests/states.py
     python3 tests/test_ascend_adaptation.py
-    python3 benchmarks/bench_ascend_comprehensive.py --device npu --dtype bf16 --out benchmarks/npu_comprehensive.json
+    python3 benchmarks/bench_ascend_comprehensive.py --device npu --dtype bf16 --out /workspace_out/npu_comprehensive.json
     ;;
   *)
     echo "Unknown MODE='"$MODE"' (use test|small|bench|all)" >&2
@@ -83,10 +87,12 @@ esac
 '
 
 echo "Launching InferGen-Ascend on NPU ${NPU_ID} using ${RT_CMD[*]} ($IMAGE)..."
+echo "Mounted NPU devices: ${mounted_devs[*]}"
 exec "${RT_CMD[@]}" run --rm --shm-size 16g \
   "${dev_args[@]}" \
   "${vol_args[@]}" \
   -v "$PWD:/workspace_eval" \
+  -v "$OUT_DIR:/workspace_out" \
   --workdir /workspace_eval \
   -e PYTHONPATH=/workspace_eval \
   -e INFERGEN_DEVICE=npu \

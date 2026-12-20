@@ -2,7 +2,6 @@
 /*
 !/.gitignore
 !/README.md
-!/README_ASCEND.md
 !/README_UPSTREAM.md
 !/LICENSE*
 !/benchmark.py

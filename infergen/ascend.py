@@ -344,6 +344,14 @@ def _build_static_step_module(engine: Any) -> torch.fx.GraphModule:
     """
     from . import runtime as rt
 
+    supported_slots = {"history", "window", "carry", "summary", "invariant"}
+    for slot in engine.slots:
+        kind = slot[0]
+        if kind not in supported_slots:
+            raise NotImplementedError(
+                f"StaticKVCacheDecodeRunner does not support slot kind '{kind}' yet."
+            )
+
     orig = engine.graph
     new_gm = copy.deepcopy(orig)
     g = new_gm.graph
@@ -591,7 +599,11 @@ class StaticKVCacheDecodeRunner:
                         self._static_mask.copy_(saved_mask)  # type: ignore[union-attr]
                         self._static_tok.copy_(saved_tok)  # type: ignore[union-attr]
                         synchronize(self._device)
-                if "npugraph_ex" in torch._dynamo.list_backends():
+                try:
+                    dynamo_backends = torch._dynamo.list_backends()
+                except Exception:
+                    dynamo_backends = []
+                if "npugraph_ex" in dynamo_backends:
                     try:
                         compiled_ex = torch.compile(
                             self.static_gm, backend="npugraph_ex", dynamic=False
@@ -679,8 +691,14 @@ class StaticKVCacheDecodeRunner:
 
     @torch.inference_mode()
     def step_one(self, token_ids: torch.Tensor) -> torch.Tensor:
+        if self._buffers is None or self._static_tok is None:
+            raise RuntimeError("prefill() must be called before step_one().")
         if token_ids.ndim != 2 or token_ids.size(1) != 1:
             raise ValueError("step_one expects shape (B, 1)")
+        if token_ids.size(0) != self._static_tok.size(0):
+            raise ValueError(
+                f"step_one batch size {token_ids.size(0)} does not match prefill batch size {self._static_tok.size(0)}"
+            )
         if self._cur_offset >= self.max_len:
             raise ValueError(f"sequence exceeded max_len {self.max_len}")
         pos = self._cur_offset
@@ -708,6 +726,17 @@ class StaticKVCacheDecodeRunner:
     def decode_tokens(
         self, first_token: torch.Tensor, num_steps: int, return_logits: bool = False
     ) -> torch.Tensor | Tuple[torch.Tensor, torch.Tensor]:
+        if num_steps < 0:
+            raise ValueError(f"num_steps must be >= 0, got {num_steps}")
+        if num_steps == 0:
+            empty_toks = first_token.new_empty((first_token.size(0), 0))
+            if return_logits:
+                return empty_toks, torch.empty(
+                    (first_token.size(0), 0, 0),
+                    dtype=self._act_dtype,
+                    device=first_token.device,
+                )
+            return empty_toks
         tok = first_token
         tokens = []
         logits_list = []
@@ -832,11 +861,12 @@ def substitute_npu_rmsnorm(gm: torch.fx.GraphModule) -> int:
             x = n.args[0]
             norm_shape = n.args[1]
             weight = n.args[2] if len(n.args) > 2 else None
-            eps = n.args[3] if len(n.args) > 3 else 1e-6
-            if eps is None:
-                eps = 1e-6
+            eps = n.args[3] if len(n.args) > 3 else None
+            # Preserve exact PyTorch default semantics (eps=None -> torch.finfo(x.dtype).eps).
+            if eps is None or not isinstance(eps, (int, float)):
+                continue
             with g.inserting_before(n):
-                new_n = g.call_function(rms_norm, (x, norm_shape, weight, eps))
+                new_n = g.call_function(rms_norm, (x, norm_shape, weight, float(eps)))
             new_n.meta.update(n.meta)
             n.replace_all_uses_with(new_n)
             g.erase_node(n)
