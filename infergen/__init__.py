@@ -69,9 +69,10 @@ def export(source, args):
         p.device.type == "npu" for p in source.parameters()
     )
     if not use_meta:
-        return torch.export.export(
-            source.eval(), args, dynamic_shapes=dims, strict=False
-        ).module()
+        with torch.no_grad():
+            return torch.export.export(
+                source.eval(), args, dynamic_shapes=dims, strict=False
+            ).module()
 
     orig_device = args[0].device
     orig_params = dict(source.named_parameters(remove_duplicate=False))
@@ -134,9 +135,10 @@ def export(source, args):
                 torch.is_autocast_enabled = _safe_is_autocast_enabled
             if orig_autocast is not None:
                 torch.autocast = _safe_autocast
-            gm = torch.export.export(
-                source.eval(), meta_args, dynamic_shapes=dims, strict=False
-            ).module()
+            with torch.no_grad():
+                gm = torch.export.export(
+                    source.eval(), meta_args, dynamic_shapes=dims, strict=False
+                ).module()
         finally:
             if orig_is_autocast is not None:
                 torch.is_autocast_enabled = orig_is_autocast
@@ -478,6 +480,12 @@ def lower(root, last=False, n_tok=None):
             or n.target
             in (
                 operator.getitem,
+                operator.add,
+                operator.sub,
+                operator.mul,
+                operator.floordiv,
+                operator.truediv,
+                operator.mod,
                 rt.attend,
                 rt.cross_attend,
                 rt.history,
@@ -489,9 +497,13 @@ def lower(root, last=False, n_tok=None):
             )
         ):
             continue
-        op = str(n.target).split(".")[1]
+        parts = str(n.target).split(".")
+        op = parts[1] if len(parts) > 1 else parts[0]
         a = n.args
         if op == "sym_size":
+            dim_idx = a[1] % len(shape(a[0])) if shape(a[0]) else a[1]
+            if dim_idx not in axes[a[0].name]:
+                continue
             require(
                 all(
                     u in local

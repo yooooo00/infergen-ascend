@@ -1,0 +1,60 @@
+{
+  "Qwen3-0.6B": {
+    "compile_sec": 8.81,
+    "vllm_init_sec": 58.81,
+    "vllm_version": "0.30.0",
+    "rows": [
+      {
+        "prompt_len": 256,
+        "gen_len": 64,
+        "hf_dynamic_cache_tps": 52.35,
+        "infergen_ascend_tps": 253.05,
+        "vllm_ascend_tps": 248.49,
+        "infergen_pct_of_vllm": 101.8,
+        "infergen_vs_hf_cache": 4.83,
+        "vllm_vs_hf_cache": 4.75,
+        "graph_backend": "npu-graph"
+      },
+      {
+        "prompt_len": 1024,
+        "gen_len": 64,
+        "hf_dynamic_cache_tps": 52.83,
+        "infergen_ascend_tps": 221.38,
+        "vllm_ascend_tps": 265.4,
+        "infergen_pct_of_vllm": 83.4,
+        "infergen_vs_hf_cache": 4.19,
+        "vllm_vs_hf_cache": 5.02,
+        "graph_backend": "npu-graph"
+      }
+    ]
+  },
+  "Qwen3-4B": {
+    "compile_sec": 11.307,
+    "vllm_init_sec": 40.68,
+    "vllm_version": "0.30.0",
+    "rows": [
+      {
+        "prompt_len": 256,
+        "gen_len": 64,
+        "hf_dynamic_cache_tps": 40.89,
+        "infergen_ascend_tps": 115.68,
+        "vllm_ascend_tps": 176.83,
+        "infergen_pct_of_vllm": 65.4,
+        "infergen_vs_hf_cache": 2.83,
+        "vllm_vs_hf_cache": 4.32,
+        "graph_backend": "npu-graph"
+      },
+      {
+        "prompt_len": 1024,
+        "gen_len": 64,
+        "hf_dynamic_cache_tps": 40.67,
+        "infergen_ascend_tps": 94.64,
+        "vllm_ascend_tps": 169.38,
+        "infergen_pct_of_vllm": 55.9,
+        "infergen_vs_hf_cache": 2.33,
+        "vllm_vs_hf_cache": 4.16,
+        "graph_backend": "npu-graph"
+      }
+    ]
+  }
+}

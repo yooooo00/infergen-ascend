@@ -35,7 +35,18 @@ Requires **PyTorch / `torch_npu >= 2.5`** (for `torch.export.Dim.AUTO`).
 
 Measured on a single **Ascend 950DT** card (`CANN 9.2.0`, `torch_npu 2.10.0.post7`, `BF16`). Compiler numerical equivalence on small FP32 test models is verified in `tests/test_ascend_adaptation.py` (`atol=1e-4`, observed `max_abs <= 1e-6`) and `tests/rules.py` (`max_abs <= 1.5e-6`).
 
-### 1. Real Pretrained Checkpoints vs. Upstream Baselines
+### 1. Side-by-Side Comparison with `vLLM-Ascend` (Real Pretrained Weights)
+
+Isolated single-card **Ascend 950DT** runs (`vLLM-Ascend v0.30.0.post2-a5` with ACL Graph replay vs. `InferGen-Ascend` pure PyTorch + `NPUGraph` vs. HF `DynamicCache` with `logits_to_keep=1`, `B=1, G=64, BF16`; full JSON in [benchmarks/ascend950_vs_vllm.json](./benchmarks/ascend950_vs_vllm.json)):
+
+| Pretrained Model | Context | HF `DynamicCache` | **InferGen-Ascend** | **vLLM-Ascend** | % of vLLM-Ascend | Speedup vs. HF Cache |
+| :--- | :---: | ---: | ---: | ---: | ---: | ---: |
+| **Qwen/Qwen3-0.6B** | `P=256` | 52.35 tok/s | **253.05 tok/s** (compile `8.8s`) | 248.49 tok/s (init `58.8s`) | **101.8%** | **4.83×** |
+| **Qwen/Qwen3-0.6B** | `P=1024` | 52.83 tok/s | **221.38 tok/s** | 265.40 tok/s | **83.4%** | **4.19×** |
+| **Qwen/Qwen3-4B** | `P=256` | 40.89 tok/s | **115.68 tok/s** (compile `11.3s`) | 176.83 tok/s (init `40.7s`) | **65.4%** | **2.83×** |
+| **Qwen/Qwen3-4B** | `P=1024` | 40.67 tok/s | **94.64 tok/s** | 169.38 tok/s | **55.9%** | **2.33×** |
+
+### 2. Additional Real Pretrained Checkpoints & Upstream Baselines
 
 Using official pretrained weights (`transformers 5.2.0`, `BF16`, `B=1`, random token prompts for throughput including prefill and excluding initial graph capture; full JSON in [benchmarks/ascend950_real_models.json](./benchmarks/ascend950_real_models.json)), comparing against unmodified HuggingFace `DynamicCache` (`use_cache=True`), HF recompute (`use_cache=False`), and unmodified [Ascend-SACT/nanogpt_ascend](https://gitcode.com/Ascend-SACT/nanogpt_ascend):
 
@@ -50,7 +61,7 @@ Using official pretrained weights (`transformers 5.2.0`, `BF16`, `B=1`, random t
 > \* `Qwen/Qwen3-0.6B` is officially 596M with tied embeddings; when loaded under `transformers 5.2.0` in this run, `lm_head.weight` and `embed_tokens.weight` were materialized separately (`751.63M` summed parameters in JSON).
 > **BF16 accuracy note**: On a single real prompt (64 greedy steps), `Qwen3-0.6B`, `Qwen2.5-0.5B-Instruct`, and `GPT-2 124M` matched their baselines at `64/64`, `17/64`, and `9/64` token positions respectively, with 16-step teacher-forced logits `max_abs` of `0.281`, `0.344`, and `1.0`. The divergence causes for the latter two under BF16 remain to be analyzed with multi-prompt and FP32 comparisons. Note also that the recorded HF baseline runs computed full-sequence logits whereas InferGen used `last=True`; `benchmarks/bench_real_models.py` now enables `logits_to_keep=1` for HF baselines on future runs.
 
-### 2. Custom & Long-Tail Architectures (Synthetic Configs)
+### 3. Custom & Long-Tail Architectures (Synthetic Configs)
 
 Synthetic weights (`transformers 5.13.0`, `BF16`, full JSON in [benchmarks/ascend950_comprehensive.json](./benchmarks/ascend950_comprehensive.json)) validating architectures that lack native serving-engine support:
 
@@ -140,6 +151,7 @@ tests/
   test_ascend_adaptation.py  # Ascend fusion, hoisting, edge-case, and graph runner tests
   rules.py, states.py        # Core incremental compiler & state management tests
 benchmarks/
+  bench_vs_vllm_ascend.py        # Side-by-side benchmark vs. vLLM-Ascend & HF DynamicCache
   bench_real_models.py           # Real pretrained checkpoint benchmark (HF DynamicCache & nanogpt_ascend)
   bench_ascend_comprehensive.py  # Custom/long-tail, ablation, and prefix-reuse suite
   bench_small_models.py          # Lightweight small-model benchmark
