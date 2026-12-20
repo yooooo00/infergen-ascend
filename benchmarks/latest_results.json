@@ -1,0 +1,134 @@
+{
+  "preset": "local",
+  "device": "cuda (NVIDIA GeForce RTX 3050 Laptop GPU)",
+  "dtype": "torch.bfloat16",
+  "pytorch": "2.9.1+cu128",
+  "expand_gqa": "0",
+  "firered_aed": [
+    {
+      "model": "FireRedAED-Small",
+      "enc_len": 256,
+      "gen_len": 64,
+      "recompute_tps": 319.48,
+      "handwritten_tps": 327.0,
+      "infergen_eager_tps": 261.21,
+      "infergen_graph_tps": 1879.58,
+      "graph_backend": "cuda-graph",
+      "eager_vs_recompute": 0.82,
+      "graph_vs_recompute": 5.88,
+      "graph_vs_handwritten": 5.75
+    },
+    {
+      "model": "FireRedAED-Small",
+      "enc_len": 256,
+      "gen_len": 256,
+      "recompute_tps": 333.82,
+      "handwritten_tps": 352.39,
+      "infergen_eager_tps": 298.54,
+      "infergen_graph_tps": 2139.6,
+      "graph_backend": "cuda-graph",
+      "eager_vs_recompute": 0.89,
+      "graph_vs_recompute": 6.41,
+      "graph_vs_handwritten": 6.07
+    },
+    {
+      "model": "FireRedAED-Small",
+      "enc_len": 256,
+      "gen_len": 512,
+      "recompute_tps": 325.99,
+      "handwritten_tps": 343.35,
+      "infergen_eager_tps": 289.05,
+      "infergen_graph_tps": 1871.43,
+      "graph_backend": "cuda-graph",
+      "eager_vs_recompute": 0.89,
+      "graph_vs_recompute": 5.74,
+      "graph_vs_handwritten": 5.45
+    }
+  ],
+  "cosy_qwen": [
+    {
+      "model": "CosyQwen-Small",
+      "batch": 1,
+      "prompt_len": 128,
+      "gen_len": 64,
+      "recompute_tps": 162.48,
+      "infergen_eager_tps": 147.42,
+      "infergen_graph_tps": 1211.78,
+      "graph_backend": "cuda-graph",
+      "eager_vs_recompute": 0.91,
+      "graph_vs_recompute": 7.46,
+      "graph_vs_eager": 8.22
+    },
+    {
+      "model": "CosyQwen-Small",
+      "batch": 1,
+      "prompt_len": 512,
+      "gen_len": 64,
+      "recompute_tps": 109.88,
+      "infergen_eager_tps": 152.0,
+      "infergen_graph_tps": 1251.54,
+      "graph_backend": "cuda-graph",
+      "eager_vs_recompute": 1.38,
+      "graph_vs_recompute": 11.39,
+      "graph_vs_eager": 8.23
+    },
+    {
+      "model": "CosyQwen-Small",
+      "batch": 1,
+      "prompt_len": 1024,
+      "gen_len": 64,
+      "recompute_tps": 37.09,
+      "infergen_eager_tps": 151.11,
+      "infergen_graph_tps": 788.4,
+      "graph_backend": "cuda-graph",
+      "eager_vs_recompute": 4.07,
+      "graph_vs_recompute": 21.26,
+      "graph_vs_eager": 5.22
+    },
+    {
+      "model": "CosyQwen-Small",
+      "batch": 8,
+      "prompt_len": 512,
+      "gen_len": 64,
+      "recompute_tps": 130.44,
+      "infergen_eager_tps": 1181.89,
+      "infergen_graph_tps": 2631.93,
+      "graph_backend": "cuda-graph",
+      "eager_vs_recompute": 9.06,
+      "graph_vs_recompute": 20.18,
+      "graph_vs_eager": 2.23
+    }
+  ],
+  "hybrid_conv": [
+    {
+      "model": "HybridConv-Small",
+      "prompt_len": 128,
+      "gen_len": 64,
+      "recompute_tps": 201.76,
+      "infergen_eager_tps": 247.45,
+      "eager_vs_recompute": 1.23,
+      "conv_state_kb": 9.0,
+      "kv_state_kb": 96.0
+    },
+    {
+      "model": "HybridConv-Small",
+      "prompt_len": 512,
+      "gen_len": 64,
+      "recompute_tps": 241.07,
+      "infergen_eager_tps": 233.58,
+      "eager_vs_recompute": 0.97,
+      "conv_state_kb": 9.0,
+      "kv_state_kb": 384.0
+    },
+    {
+      "model": "HybridConv-Small",
+      "prompt_len": 1024,
+      "gen_len": 64,
+      "recompute_tps": 88.18,
+      "infergen_eager_tps": 218.7,
+      "eager_vs_recompute": 2.48,
+      "conv_state_kb": 9.0,
+      "kv_state_kb": 768.0
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 import infergen, torch
 from torch import nn
 from torch.nn import functional as F
+from infergen.ascend import get_device
 
 
 class Mixed(nn.Module):
@@ -32,8 +33,9 @@ class Unsafe(nn.Module):
 def test():
     torch.manual_seed(101)
     torch.set_num_threads(1)
-    m = Mixed().cuda().eval()
-    x = torch.randint(97, (3, 364), device="cuda")
+    dev = get_device()
+    m = Mixed().to(dev).eval()
+    x = torch.randint(97, (3, 364), device=dev)
     e = infergen.compile(m, x[:, :17].contiguous())
     print(e.slots)
     assert len(e.slots) == 5

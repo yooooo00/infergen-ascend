@@ -1,11 +1,15 @@
-# Only track source and project documentation by default.
+# Only track source, benchmarks, scripts, and project documentation by default.
 /*
 !/.gitignore
 !/README.md
+!/README_ASCEND.md
+!/README_UPSTREAM.md
 !/LICENSE*
 !/benchmark.py
 !/infergen/
 !/tests/
+!/benchmarks/
+!/scripts/
 /infergen/*
 !/infergen/*.py
 /tests/*
@@ -15,3 +19,10 @@
 !/tests/v3probe.py
 !/tests/guards.py
 !/tests/v3run.py
+!/tests/test_ascend_adaptation.py
+/benchmarks/*
+!/benchmarks/*.py
+!/benchmarks/*.json
+/benchmarks/*.log
+/scripts/*
+!/scripts/*.sh

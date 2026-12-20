@@ -1,136 +1,131 @@
-<h1 align="center">InferGen Reproduction</h1>
-<p align="center">From a cache-free PyTorch forward pass to incremental decoding<br><strong>9 models · NVIDIA H20 · Single-GPU and TP8 benchmarks</strong></p>
-<p align="center"><a href="https://arxiv.org/abs/2612.18018">Paper</a> · <a href="#benchmarks">Benchmarks</a> · <a href="#stage-by-stage">Ablations</a> · <a href="#quick-start">Quick start</a></p>
+<h1 align="center">InferGen-Ascend</h1>
+<p align="center"><strong>Huawei Ascend NPU (Atlas A2 / A3 / A5)</strong> adaptation of InferGen — turning cache-free PyTorch models into fast incremental decoding with zero hand-written KV cache</p>
+<p align="center">
+  <a href="https://arxiv.org/abs/2612.18018">Paper (arXiv:2612.18018)</a> ·
+  <a href="./README_ASCEND.md">Ascend Design Notes</a> ·
+  <a href="./README_UPSTREAM.md">Upstream CUDA/H20 README</a> ·
+  <a href="#benchmarks">Ascend 950DT Benchmarks</a> ·
+  <a href="#quick-start">Quick Start</a>
+</p>
 
-| Qwen · Yi · CodeLlama · LFM2.5 | NanoGPT #41 / #85 v3 · 1 GPU | DeepSeek-V3 671B · 8 GPUs |
-| :---: | :---: | :---: |
-| **100.70% of native vLLM** | **3.77× / 5.01×** | **161.95 tokens/s** |
-| 6 checkpoints · 12 comparisons · geometric mean | vs. compiled recomputation at 16K | 99.95% of native at batch 4 |
-| 1,368/1,368 sequences matched | Both slower at 512 and 2K | 125/128 fixed-prefix top-1 matches |
+An Ascend NPU adaptation built on top of the ideas from [InferGen (arXiv:2612.18018)](https://arxiv.org/abs/2612.18018) and the community reproduction [Micdiane/infergen-repro](https://github.com/Micdiane/infergen-repro). It automatically derives incremental KV, sliding-window, convolutional, linear-attention, and hoisted cross-attention states from a plain cache-free PyTorch forward pass, applies Ascend FX fusions (`pack_parallel_linears` + `torch_npu.npu_rms_norm`), and captures zero-allocation `T=1` decode graphs via `NPUGraph` / `npugraph_ex` / `TorchAir`.
 
-An independent implementation of selected ideas from InferGen. The compiler derives incremental state updates from PyTorch graphs. The runtime can branch from a saved prefix, reorder requests, and dispatch supported operations to vLLM.
+> **Chinese Documentation**: Detailed Ascend adaptation notes are available in [README_ASCEND.md](./README_ASCEND.md).
+
+## Key Ascend Adaptation Highlights
+
+- **Decoupled Meta Export**: Performs `torch.export` on `meta` tensors and rebinds live NPU parameters/buffers without copying weights, bypassing silent dynamic-dimension specialization observed on `torch_npu 2.10`.
+- **Encoder-Decoder Cross-Attention Hoisting**: Detects step-invariant conditioning inputs (e.g., `enc_out` in `FireRedASR-AED`), extracts them into a standalone `cond_gm` subgraph, and caches them as `("invariant", ...)` slots.
+- **Ascend FX Fusions (`infergen/ascend.py`)**: Automatically packs parallel `aten.linear` projections sharing the same input (Q/K/V, gate/up, hoisted cross-attention K/V) and replaces RMSNorm subgraphs with `torch_npu.npu_rms_norm`.
+- **4-Tier Static Graph Capture**: `StaticKVCacheDecodeRunner` uses preallocated static buffers, inplace `scatter_`, and BF16/FP16-safe `-1e4` additive float masks (avoiding `Ascend 950DT` `EE1017` sub-stream capture failures) with automatic fallback: `npu-graph` → `npugraph-ex` → `torchair-aclgraph` → `static-eager`.
+- **No Hardcoded CUDA / FlashAttention**: Gracefully falls back when `flash_attn_interface` is absent and auto-selects `npu -> cuda -> cpu`.
+
+## Hardware Compatibility Matrix
+
+| Platform | Chip | Recommended Stack | Container Devices | Fallback Chain | Verification Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Atlas A2** | Ascend 910B | CANN `8.0.RC3 ~ 8.5.x`, `torch / torch_npu >= 2.5` | `/dev/devmm_svm` + `/dev/davinci*` | `npu-graph` → `npugraph-ex` → `torchair-aclgraph` → `static-eager` | Code-level compatible (ready for hardware run via script) |
+| **Atlas A3** | Ascend 910C | CANN `8.0.RC3 ~ 8.5.x`, `torch / torch_npu >= 2.5` | `/dev/devmm_svm` + `/dev/davinci*` | `npu-graph` → `npugraph-ex` → `torchair-aclgraph` → `static-eager` | Code-level compatible (ready for hardware run via script) |
+| **Atlas A5** | Ascend 950DT | CANN `9.2.0`, `torch / torch_npu 2.10.0.post7` | `/dev/ummu*` + `/dev/uburma*` + `/dev/davinci*` | Native `npu-graph` (also probes `npugraph_ex`) | **Verified end-to-end on real hardware** |
+
+> `torch.export.Dim.AUTO` requires **PyTorch / `torch_npu >= 2.5`**.
 
 ## Benchmarks
 
-All results below are from NVIDIA H20 runs. The public scripts use synthetic inputs. They exercise the code paths but do not reproduce the measured workloads exactly.
+All numbers below were measured on a single **Ascend 950DT (`Ascend950DT_9592`)** card (`CANN 9.2.0`, `torch_npu 2.10.0.post7`, `transformers 5.13.0`, `BF16`, synthetic inputs). Full JSON output is recorded in [benchmarks/ascend950_comprehensive.json](./benchmarks/ascend950_comprehensive.json).
 
-### Six checkpoints against native vLLM
+### 1. Unmodified HuggingFace Models & Long-Tail Architectures
 
-Each cell reports generated throughput as a percentage of native vLLM throughput. Both paths used the same pretokenized prompts, greedy decoding and up to 256 output tokens per request.
+| Model | Type | Setting | Baseline (tok/s) | InferGen-Ascend `npu-graph` (tok/s) | Speedup | Notes |
+| :--- | :--- | :--- | ---: | ---: | ---: | :--- |
+| **HF-Qwen3-0.6B** (`417.92M`) | Unmodified HF `transformers` | `P=256, G=64` | 49.53 (recomp) | **292.92** | **5.91×** | Compile `7.99s`; **16/16 exact token match** |
+| **HF-Qwen3-0.6B** (`417.92M`) | Unmodified HF `transformers` | `P=2048, G=64` | 12.36 (recomp) | **208.51** | **16.88×** | `56` packed linears, `113` fused RMSNorms |
+| **HF-Qwen3-0.6B** (`417.92M`) | Unmodified HF `transformers` | `P=4096, G=64` | 11.85 (recomp) | **164.89** | **13.91×** | Native `npu-graph` capture `0.545s` |
+| **HF-Qwen2-0.5B** (`415.24M`) | Unmodified HF `transformers` | `P=256, G=64` | 19.50 (recomp) | **303.25** | **15.55×** | Compile `5.994s`; `3/16` match with random BF16 weights\* |
+| **HF-Qwen2-0.5B** (`415.24M`) | Unmodified HF `transformers` | `P=2048, G=64` | 18.55 (recomp) | **252.35** | **13.61×** | `48` packed linears, `49` fused RMSNorms |
+| **FireRedAED-1.1B** | Encoder-Decoder (ASR) | `Enc=500, G=256` | 41.94 (recomp) / 65.79 (handwritten) | **528.09** | **12.59× / 8.03×** | `24` history + `24` invariant slots hoisted |
+| **LinearHybrid-Small** | Conv1d + LinearAttn + FullAttn | `P=512, G=128` | 77.91 (recomp) | **1572.60** | **20.18×** | `window` constant **`18.0 KB`**, `summary` constant **`384.0 KB`** |
+| **Gemma3n-SharedKV-Small** | Cross-layer KV sharing | `P=512, G=128` | 45.49 (recomp) | **734.20** | **16.14×** | Derived `16` vs `32` slots (**50% KV HBM saved**) |
+| **Ouro-Looped-Small** | 6 physical × 4 looped = 24 layers | `P=512, G=128` | 27.09 (recomp) | **459.41** | **16.96×** | `48` history slots automatically derived |
 
-| Model | HumanEval · 164 prompts | GovReport · 64 prompts | Exact sequences |
-| :--- | ---: | ---: | ---: |
-| Qwen3-8B | 102.04% | 98.99% | 228/228 |
-| Qwen2.5-7B-Instruct | 100.63% | 99.93% | 228/228 |
-| Qwen3-0.6B | 99.27% | 100.12% | 228/228 |
-| Yi-1.5-9B-Chat | 101.84% | 100.23% | 228/228 |
-| CodeLlama-13B | 100.02% | 99.31% | 228/228 |
-| LFM2.5-VL-450M · text backbone | 104.31% | 101.80% | 228/228 |
+\* Untrained random BF16 weights in `HF-Qwen2-0.5B` exhibit near-tie argmax flips under small numerical rounding differences; `HF-Qwen3-0.6B` matched `16/16` greedy tokens strictly.
 
-The context cap was 4,096 tokens for Yi and CodeLlama and 16,384 for the other four. Small deviations around 100% are consistent with throughput parity.
+### 2. 6-Stage Ablation (`CosyQwen-0.5B`, `P=512, G=128`) & Prefix Reuse
 
-### NanoGPT across context lengths
-
-These two research architectures used short training runs on Tiny Shakespeare. Both lacked a native implementation in the tested vLLM registry. Each ratio compares automatic incremental decoding with `torch.compile` full-prefix recomputation on the same 128 teacher-forced steps. Both paths project only the last position.
-
-| Training record | 512 | 2,048 | 8,192 | 16,384 | vs. handwritten at 16K |
-| :--- | ---: | ---: | ---: | ---: | ---: |
-| NanoGPT #41 | 0.51× | 0.56× | 1.95× | **3.77×** | 1.06× |
-| NanoGPT #85 v3 | 0.61× | 0.92× | 2.33× | **5.01×** | 1.11× |
-
-Both models first beat compiled recomputation at 8K among the tested lengths. At 16K the advantage over a handwritten incremental decoder was much smaller.
-
-### DeepSeek-V3 671B · FP8 · TP8
-
-Aggregate output tokens/s across eight GPUs. Four GovReport prompts each contained 1,024 input tokens and generated 32 tokens. Serial runs processed the same four prompts one at a time. Each result uses the median elapsed time of three runs after one warmup.
-
-| Execution | Generated · serial | Native · serial | Generated · batch 4 | Native · batch 4 |
-| :--- | ---: | ---: | ---: | ---: |
-| Eager | 9.94 | 10.30 | 37.29 | 37.56 |
-| Compiled without CUDA Graphs | 10.69 | 10.78 | 38.06 | 40.20 |
-| Compiled with CUDA Graphs | **73.79** | **74.07** | **161.95** | **162.04** |
-| CUDA Graphs after restart | 73.79 | 73.54 | 162.26 | 162.15 |
-
-> [!WARNING]
-> **DeepSeek-V3 numerical equivalence remains unresolved.** With CUDA Graphs, 6/24 complete outputs matched native vLLM in the first comparison and 12/24 after restart. These counts include repeated prompts. Fixed-prefix prefill predictions agreed at 125/128 positions. The backend uses DeepSeek-specific vLLM components.
-
-## Stage by stage
-
-In a separate single-GPU test, each model processed four 1,024-token GovReport prompts and generated 32 tokens per prompt. The table shows **output tokens/s** including prefill and decode. Each row switches from serial to four concurrent requests at the batch column.
-
-| Model | Full | Compiled full | Incremental | Mapped | Fused | Batch 4 | Compiled, no graph | CUDA Graph |
+| Batch | S0 Recompute | S1 IG-Eager | S2 IG+FX Eager | S3 Static-Eager | S4 Unfused `npu-graph` | **S5 Fused+`npu-graph`** | S5 vs S0 | Fusion Gain (S5 vs S4) |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Qwen3-8B | 7.48 | 8.17 | 34.76 | 28.55 | 47.31 | 124.92 | 145.07 | **195.70** |
-| Qwen2.5-7B | 8.69 | 9.05 | 56.28 | 44.17 | 63.29 | 164.56 | 179.08 | **221.44** |
-| Qwen3-0.6B | 51.59 | 77.20 | 51.74 | 40.27 | 74.44 | 290.42 | 361.07 | **1,227.99** |
-| Yi-1.5-9B | 6.32 | 6.67 | 33.53 | 26.93 | 42.50 | 109.43 | 111.20 | **164.63** |
-| CodeLlama-13B | 4.45 | 4.71 | 37.27 | 29.89 | 39.12 | 93.73 | 96.73 | **107.91** |
-| LFM2.5 text | 116.67 | 152.22 | 121.86 | 81.44 | 120.10 | 469.99 | 527.27 | **1,963.99** |
+| `B=1` | 28.00 | 27.05 | 44.46 | 29.60 | 313.04 | **403.39 tok/s** | **14.41×** | **+29%** |
+| `B=8` | 212.22 | 209.22 | 306.75 | 212.44 | 1717.61 | **1956.34 tok/s** | **9.22×** | **+14%** |
 
-- **Incremental execution** improved CodeLlama throughput by 7.91× over compiled recomputation. It fell behind on Qwen3-0.6B and LFM2.5 at this length.
-- **Engine mapping** reduced throughput on all six models before additional fusion. The transition also changes scheduling and output handling.
-- **CUDA Graphs** delivered the largest batch-four gains on LFM2.5 (3.73×) and Qwen3-0.6B (3.40×) relative to compiled execution without graph replay.
+- `torch.compile(backend="npugraph_ex")` probe on `B=1`: `353.53 tok/s` (custom static `npu-graph` is `+14.1%` faster).
+- **Shared-Prefix Reuse** (`CosyQwen-0.5B`, 8 concurrent requests, `P=2048, G=64`): `0.1148s` → `0.0486s` (**2.36×** speedup).
 
-The final generated path matched native vLLM on 72/72 repeated outputs and full recomputation on 54/72. Timings exclude startup, compilation, tokenization and detokenization.
+> **Key takeaway on Ascend NPU**: Small-model eager KV-cache decoding is heavily bound by host dispatch latency (`0.83× ~ 0.97×` vs recompute on `Ascend 950DT`). Unlocking `5× ~ 20×` speedups requires combining automatic incremental synthesis + Ascend FX fusion + static `NPUGraph` capture.
 
-<details>
-<summary><strong>NanoGPT free generation · batching and graph replay</strong></summary>
+## Quick Start
 
-Four 4,096-byte inputs, 32 generated tokens each. Batch execution and serial replay are separate branches. Values are output tokens/s.
+### 1. Minimal Python Integration (Cache-Free Model → Fast Decode)
 
-| Record | Full | Compiled full | Incremental | Handwritten | Batch 4 | Serial replay |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| #41 | 76.19 | 106.45 | 139.56 | 139.93 | 458.24 | **556.45** |
-| #85 v3 | 51.13 | 83.73 | 118.66 | 112.93 | 348.80 | **443.37** |
+```python
+import torch
+import infergen
+from infergen.ascend import StaticKVCacheDecodeRunner, fuse_ascend_engine, get_device
 
-</details>
+device = get_device("auto")  # npu -> cuda -> cpu
+model = your_cache_free_model.to(device, dtype=torch.bfloat16).eval()
 
-## Quick start
+# IMPORTANT: use batch >= 2 in example inputs so torch.export keeps B dynamic.
+ex_ids = torch.arange(17, device=device)[None].repeat(2, 1)
 
-### Synthetic checks
+# 1) Export on meta (zero NPU dynamic-shape specialization) & derive incremental states
+engine = infergen.compile(model, (ex_ids,), last=True)
 
-Use a CUDA-enabled PyTorch installation on Linux. Run these commands from the project root. The checks create random tensors locally and require no model downloads.
+# 2) Pack parallel linears & fuse npu_rms_norm
+fused_engine, stats = fuse_ascend_engine(engine)
+
+# 3) Preallocate static buffers & auto-capture NPUGraph / npugraph_ex / TorchAir
+runner = StaticKVCacheDecodeRunner(fused_engine, max_len=2048, use_graph=True)
+
+prompt_ids = torch.randint(0, 1000, (1, 128), device=device)
+prefill_logits = runner.prefill(prompt_ids)
+first_tok = prefill_logits[:, -1].argmax(-1, keepdim=True)
+generated = runner.decode_tokens(first_tok, num_steps=64)
+```
+
+For Encoder-Decoder models, pass conditioning tensors **after** token arguments and ensure example conditioning length differs from target length (`enc_len != tgt_len`), e.g. `infergen.compile(model, (tgt_ids, enc_out), last=True)`.
+
+### 2. One-Command Container Run (Atlas A2 / A3 / A5)
+
+`scripts/run_ascend_container.sh` auto-detects `docker` / `nerdctl` and mounts `/dev/devmm_svm` (A2/A3) or `/dev/ummu*` + `/dev/uburma*` (A5):
+
+```bash
+# Run unit tests + comprehensive benchmark
+IMAGE=<your-ascend-pytorch-image> NPU_ID=0 MODE=all bash scripts/run_ascend_container.sh
+
+# Run unit tests only
+IMAGE=<your-ascend-pytorch-image> NPU_ID=0 MODE=test bash scripts/run_ascend_container.sh
+```
+
+### 3. Local Unit Tests & Synthetic Benchmarks
 
 ```bash
 PYTHONPATH=. python tests/rules.py
 PYTHONPATH=. python tests/states.py
+PYTHONPATH=. python tests/test_ascend_adaptation.py
+PYTHONPATH=. python benchmarks/bench_small_models.py --preset local --device auto
 ```
 
-### Single-GPU benchmark
+## Project Layout
 
-Use a trusted, locally available checkpoint that fits on one GPU. The benchmark needs Transformers and Accelerate. The engine modes also need vLLM. These integrations depend on version-specific APIs. A reference combination is Python 3.12, PyTorch 2.11, Transformers 5.5 and vLLM 0.25. Optional window-attention paths use `flash_attn_interface`.
+- `infergen/ascend.py`: Ascend device abstraction, generation detection, `rms_norm` / `sdpa_compat`, FX fusion passes, and `StaticKVCacheDecodeRunner`.
+- `infergen/__init__.py`: Decoupled `meta` export, Encoder-Decoder invariant subgraph hoisting, and incremental lowering rules.
+- `infergen/runtime.py`: Functional state updates (`history`, `attend`, `cross_attend`, `scan`, `conv`, `contraction`) and `Engine` with prefix reuse.
+- `tests/test_ascend_adaptation.py`: Ascend FX fusion, invariant hoisting, static runner, and graph fallback unit tests.
+- `benchmarks/bench_ascend_comprehensive.py`: Full suite for Experiments A–D.
+- `scripts/run_ascend_container.sh`: Cross-generation Ascend container launcher.
 
-```bash
-export HF_HUB_OFFLINE=1
-export MODEL_DIR=/path/to/local/checkpoint
-for mode in plain mapped fused nograph graph native; do
-  python benchmark.py "$MODEL_DIR" "$mode" || break
-done
-```
+## Credits & License Notice
 
-The benchmark creates four synthetic 1,024-token prompts and generates 32 tokens per request. The timing includes prefill and decoding. It discards one warmup and reports the median-based throughput of three runs. The standalone mode compares full recomputation, compiled recomputation, and incremental decoding. The engine modes compare eager mapping, extra fusion, compilation with graph replay disabled, default graph execution, and the native engine. Engine transitions also change scheduling overhead. The benchmark measures throughput only. It does not check token equality or reproduce a particular dataset.
-
-Keep checkpoints, prompts, and runtime logs outside the repository. Third-party libraries may print local configuration details during startup.
-
-### DeepSeek-V3 on eight GPUs
-
-The experimental backend targets the original DeepSeek-V3 configuration. `latent.py` matches shared low-rank KV projections and rotary keys. `moe.py` distinguishes routing offsets from temporal scans. `schedule.py` writes a residual program with MLA, dense and routed branches. `distributed.py` executes this plan using vLLM's DeepSeek-specific MLA, MoE, MLP and weight-loading components. This path requires architecture-specific integration. Strict numerical equivalence with native decoding remains unresolved.
-
-Use a trusted local checkpoint. Start from the repository root. The guard and plan checks use meta tensors. The plan is generated locally and must match the checkpoint used in the next step.
-
-```bash
-export V3=/path/to/DeepSeek-V3
-export HF_HUB_OFFLINE=1 PYTHONPATH="$PWD"
-python tests/guards.py
-python tests/v3probe.py
-```
-
-The full benchmark needs eight GPUs with sufficient memory for the FP8 checkpoint, KV cache and execution buffers. Both paths use the same four synthetic inputs. Use `eager`, `nograph` or `graph` to select the execution mode. Each invocation loads the full checkpoint.
-
-```bash
-export VLLM_ENABLE_V1_MULTIPROCESSING=0
-NATIVE=0 python tests/v3run.py graph
-NATIVE=1 python tests/v3run.py graph
-```
-
-The probe checks the expected counts of latent states and grouped operations. Compare timing only after checking workload and numerical behavior separately. Never run these checks with Python assertions disabled.
+- Paper: *No More Engine Support Required: Turning Any PyTorch Model into Fast LLM Inference* ([arXiv:2612.18018](https://arxiv.org/abs/2612.18018)).
+- Upstream reproduction baseline: [Micdiane/infergen-repro](https://github.com/Micdiane/infergen-repro) (CUDA / NVIDIA H20 benchmarks archived in [README_UPSTREAM.md](./README_UPSTREAM.md)).
+- **License status**: As of publication, upstream `Micdiane/infergen-repro` does not include a `LICENSE` file. This repository tracks upstream licensing status and will update its license terms accordingly once upstream clarifies them.

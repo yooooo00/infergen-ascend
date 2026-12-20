@@ -4,6 +4,10 @@ import argparse, os, time, statistics, torch
 from pathlib import Path
 from transformers import AutoModelForCausalLM, AutoTokenizer
 import infergen
+from infergen.ascend import get_device, has_npu, synchronize
+
+DEV = get_device()
+DEV_STR = str(DEV)
 
 parser = argparse.ArgumentParser()
 parser.add_argument("checkpoint", type=Path)
@@ -50,10 +54,10 @@ class NoCache(torch.nn.Module):
 def measure(stage, run):
     times = []
     for i in range(4):
-        torch.cuda.synchronize()
+        synchronize(DEV)
         t = time.perf_counter()
         out = run()
-        torch.cuda.synchronize()
+        synchronize(DEV)
         dt = time.perf_counter() - t
         if isinstance(out, torch.Tensor):
             out = out.tolist()
@@ -65,9 +69,12 @@ def measure(stage, run):
 def engine():
     from vllm import LLM, SamplingParams
 
-    opts = (
-        {"compilation_config": {"cudagraph_mode": "NONE"}} if mode == "nograph" else {}
-    )
+    if mode == "nograph":
+        opts = {"compilation_config": {"cudagraph_mode": "NONE"}}
+        if has_npu():
+            opts = {"enforce_eager": True}
+    else:
+        opts = {}
     if mode != "native":
         from infergen.engine import register
 
@@ -80,7 +87,7 @@ def engine():
         max_num_batched_tokens=4096,
         enable_chunked_prefill=True,
         enable_prefix_caching=False,
-        enforce_eager=mode in ["mapped", "fused"],
+        enforce_eager=mode in ["mapped", "fused"] or opts.pop("enforce_eager", False),
         gpu_memory_utilization=0.85,
         seed=0,
         generation_config="vllm",
@@ -109,9 +116,9 @@ def plain():
     from infergen import normalize
 
     m = AutoModelForCausalLM.from_pretrained(
-        path, dtype=torch.bfloat16, attn_implementation="sdpa", device_map="cuda"
-    ).eval()
-    x = torch.tensor(rows, device="cuda")
+        path, dtype=torch.bfloat16, attn_implementation="sdpa"
+    ).to(DEV).eval()
+    x = torch.tensor(rows, device=DEV)
 
     def read(ids):
         return m(input_ids=ids, use_cache=False, logits_to_keep=1).logits
@@ -133,11 +140,11 @@ def plain():
         return torch.cat(results)
 
     if mode == "plain":
-        sample = torch.arange(17, device="cuda")[None].repeat(2, 1)
+        sample = torch.arange(17, device=DEV)[None].repeat(2, 1)
         if any(isinstance(a, torch.nn.Conv1d) for a in m.modules()):
             e = normalize.compile(NoCache(m), (sample, sample.clone()), last=True)
         else:
-            mask = torch.ones(2, 1, 17, 17, device="cuda", dtype=torch.bool).tril()
+            mask = torch.ones(2, 1, 17, 17, device=DEV, dtype=torch.bool).tril()
             e = infergen.compile(Train(m), (sample, sample.clone(), mask), last=True)
         measure("auto1", lambda: run("auto1", 1))
         measure("auto4", lambda: run("auto4", 4))

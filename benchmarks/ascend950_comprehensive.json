@@ -1,0 +1,334 @@
+{
+  "device": "npu (Ascend950DT_9592)",
+  "dtype": "torch.bfloat16",
+  "pytorch": "2.10.0+cpu",
+  "exp_a_hf_models": [
+    {
+      "model": "HF-Qwen3-0.6B",
+      "transformers_version": "5.13.0",
+      "num_params_m": 417.92,
+      "compile": {
+        "export_sec": 7.463,
+        "lower_sec": 0.143,
+        "fuse_sec": 0.384,
+        "total_compile_sec": 7.99,
+        "num_slots": 56,
+        "slot_kinds": {
+          "history": 56
+        },
+        "fuse_stats": {
+          "packed_linear_groups": 56,
+          "packed_linear_main": 56,
+          "packed_linear_cond": 0,
+          "rmsnorm_fused": 113
+        },
+        "graph_capture_sec": 0.545
+      },
+      "graph_backend": "npu-graph",
+      "exact_match_tokens": "16/16",
+      "exact_match_rate": 1.0,
+      "scaling": [
+        {
+          "prompt_len": 256,
+          "gen_len": 64,
+          "recompute_tps": 49.53,
+          "infergen_eager_tps": 41.84,
+          "infergen_fused_graph_tps": 292.92,
+          "graph_backend": "npu-graph",
+          "eager_vs_recompute": 0.84,
+          "graph_vs_recompute": 5.91,
+          "graph_vs_eager": 7.0
+        },
+        {
+          "prompt_len": 1024,
+          "gen_len": 64,
+          "recompute_tps": 50.13,
+          "infergen_eager_tps": 41.66,
+          "infergen_fused_graph_tps": 263.64,
+          "graph_backend": "npu-graph",
+          "eager_vs_recompute": 0.83,
+          "graph_vs_recompute": 5.26,
+          "graph_vs_eager": 6.33
+        },
+        {
+          "prompt_len": 2048,
+          "gen_len": 64,
+          "recompute_tps": 12.36,
+          "infergen_eager_tps": 29.97,
+          "infergen_fused_graph_tps": 208.51,
+          "graph_backend": "npu-graph",
+          "eager_vs_recompute": 2.43,
+          "graph_vs_recompute": 16.88,
+          "graph_vs_eager": 6.96
+        },
+        {
+          "prompt_len": 4096,
+          "gen_len": 64,
+          "recompute_tps": 11.85,
+          "infergen_eager_tps": 30.15,
+          "infergen_fused_graph_tps": 164.89,
+          "graph_backend": "npu-graph",
+          "eager_vs_recompute": 2.54,
+          "graph_vs_recompute": 13.91,
+          "graph_vs_eager": 5.47
+        }
+      ]
+    },
+    {
+      "model": "HF-Qwen2-0.5B",
+      "transformers_version": "5.13.0",
+      "num_params_m": 415.24,
+      "compile": {
+        "export_sec": 5.586,
+        "lower_sec": 0.107,
+        "fuse_sec": 0.301,
+        "total_compile_sec": 5.994,
+        "num_slots": 48,
+        "slot_kinds": {
+          "history": 48
+        },
+        "fuse_stats": {
+          "packed_linear_groups": 48,
+          "packed_linear_main": 48,
+          "packed_linear_cond": 0,
+          "rmsnorm_fused": 49
+        },
+        "graph_capture_sec": 0.259
+      },
+      "graph_backend": "npu-graph",
+      "exact_match_tokens": "3/16",
+      "exact_match_rate": 0.1875,
+      "scaling": [
+        {
+          "prompt_len": 256,
+          "gen_len": 64,
+          "recompute_tps": 19.5,
+          "infergen_eager_tps": 16.96,
+          "infergen_fused_graph_tps": 303.25,
+          "graph_backend": "npu-graph",
+          "eager_vs_recompute": 0.87,
+          "graph_vs_recompute": 15.55,
+          "graph_vs_eager": 17.88
+        },
+        {
+          "prompt_len": 1024,
+          "gen_len": 64,
+          "recompute_tps": 19.34,
+          "infergen_eager_tps": 18.12,
+          "infergen_fused_graph_tps": 279.03,
+          "graph_backend": "npu-graph",
+          "eager_vs_recompute": 0.94,
+          "graph_vs_recompute": 14.43,
+          "graph_vs_eager": 15.4
+        },
+        {
+          "prompt_len": 2048,
+          "gen_len": 64,
+          "recompute_tps": 18.55,
+          "infergen_eager_tps": 17.99,
+          "infergen_fused_graph_tps": 252.35,
+          "graph_backend": "npu-graph",
+          "eager_vs_recompute": 0.97,
+          "graph_vs_recompute": 13.61,
+          "graph_vs_eager": 14.03
+        },
+        {
+          "prompt_len": 4096,
+          "gen_len": 64,
+          "recompute_tps": 18.44,
+          "infergen_eager_tps": 17.5,
+          "infergen_fused_graph_tps": 202.83,
+          "graph_backend": "npu-graph",
+          "eager_vs_recompute": 0.95,
+          "graph_vs_recompute": 11.0,
+          "graph_vs_eager": 11.59
+        }
+      ]
+    }
+  ],
+  "exp_b_longtail": {
+    "ouro_looped": {
+      "history_slots": 48,
+      "fusion_stats": {
+        "packed_linear_groups": 48,
+        "packed_linear_main": 48,
+        "packed_linear_cond": 0,
+        "rmsnorm_fused": 49
+      },
+      "prompt_len": 512,
+      "gen_len": 128,
+      "recompute_tps": 27.09,
+      "infergen_eager_tps": 27.44,
+      "infergen_fused_graph_tps": 459.41,
+      "graph_backend": "npu-graph",
+      "graph_vs_recompute": 16.96,
+      "graph_vs_eager": 16.74
+    },
+    "gemma3n_shared_kv": {
+      "fusion_stats": {
+        "packed_linear_groups": 24,
+        "packed_linear_main": 24,
+        "packed_linear_cond": 0,
+        "rmsnorm_fused": 33
+      },
+      "rows": [
+        {
+          "prompt_len": 512,
+          "gen_len": 128,
+          "history_slots_derived": 16,
+          "history_slots_naive": 32,
+          "kv_cache_mb_shared": 4.0,
+          "kv_cache_mb_naive": 8.0,
+          "recompute_tps": 45.49,
+          "infergen_eager_tps": 44.39,
+          "infergen_fused_graph_tps": 734.2,
+          "graph_backend": "npu-graph",
+          "graph_vs_recompute": 16.14,
+          "graph_vs_eager": 16.54
+        },
+        {
+          "prompt_len": 2048,
+          "gen_len": 128,
+          "history_slots_derived": 16,
+          "history_slots_naive": 32,
+          "kv_cache_mb_shared": 16.0,
+          "kv_cache_mb_naive": 32.0,
+          "recompute_tps": 42.51,
+          "infergen_eager_tps": 44.48,
+          "infergen_fused_graph_tps": 587.27,
+          "graph_backend": "npu-graph",
+          "graph_vs_recompute": 13.82,
+          "graph_vs_eager": 13.2
+        }
+      ]
+    },
+    "linear_hybrid": {
+      "slot_kinds": {
+        "history": 8,
+        "summary": 4,
+        "window": 4
+      },
+      "fusion_stats": {
+        "packed_linear_groups": 12,
+        "packed_linear_main": 12,
+        "packed_linear_cond": 0,
+        "rmsnorm_fused": 17
+      },
+      "rows": [
+        {
+          "prompt_len": 512,
+          "gen_len": 128,
+          "window_kb": 18.0,
+          "summary_kb": 384.0,
+          "history_kb": 2048.0,
+          "recompute_tps": 77.91,
+          "infergen_eager_tps": 66.41,
+          "infergen_fused_graph_tps": 1572.6,
+          "graph_backend": "npu-graph",
+          "graph_vs_recompute": 20.18,
+          "graph_vs_eager": 23.68
+        },
+        {
+          "prompt_len": 2048,
+          "gen_len": 128,
+          "window_kb": 18.0,
+          "summary_kb": 384.0,
+          "history_kb": 8192.0,
+          "recompute_tps": 72.64,
+          "infergen_eager_tps": 67.87,
+          "infergen_fused_graph_tps": 1059.64,
+          "graph_backend": "npu-graph",
+          "graph_vs_recompute": 14.59,
+          "graph_vs_eager": 15.61
+        },
+        {
+          "prompt_len": 4096,
+          "gen_len": 128,
+          "window_kb": 18.0,
+          "summary_kb": 384.0,
+          "history_kb": 16384.0,
+          "recompute_tps": 71.94,
+          "infergen_eager_tps": 62.33,
+          "infergen_fused_graph_tps": 743.41,
+          "graph_backend": "npu-graph",
+          "graph_vs_recompute": 10.33,
+          "graph_vs_eager": 11.93
+        }
+      ]
+    },
+    "firered_aed_1b": {
+      "enc_len": 500,
+      "gen_len": 256,
+      "history_slots": 24,
+      "invariant_slots": 24,
+      "fusion_stats": {
+        "packed_linear_groups": 1,
+        "packed_linear_main": 0,
+        "packed_linear_cond": 1,
+        "rmsnorm_fused": 37
+      },
+      "recompute_tps": 41.94,
+      "handwritten_tps": 65.79,
+      "infergen_eager_tps": 63.48,
+      "infergen_graph_unfused_tps": 448.04,
+      "infergen_graph_fused_tps": 528.09,
+      "graph_backend": "npu-graph",
+      "fused_graph_vs_recompute": 12.59,
+      "fused_graph_vs_handwritten": 8.03,
+      "fused_graph_vs_unfused_graph": 1.18
+    }
+  },
+  "exp_c_ablation": {
+    "fusion_stats": {
+      "packed_linear_groups": 48,
+      "packed_linear_main": 48,
+      "packed_linear_cond": 0,
+      "rmsnorm_fused": 49
+    },
+    "rows": [
+      {
+        "batch": 1,
+        "prompt_len": 512,
+        "gen_len": 128,
+        "graph_backend": "npu-graph",
+        "s0_recompute_tps": 28.0,
+        "s1_infergen_eager_tps": 27.05,
+        "s2_fused_eager_tps": 44.46,
+        "s3_fused_static_eager_tps": 29.6,
+        "s4_unfused_graph_tps": 313.04,
+        "s5_fused_graph_tps": 403.39,
+        "s5_vs_s0": 14.41,
+        "s5_vs_s1": 14.91,
+        "s5_vs_s4_fusion_gain": 1.29
+      },
+      {
+        "batch": 8,
+        "prompt_len": 512,
+        "gen_len": 128,
+        "graph_backend": "npu-graph",
+        "s0_recompute_tps": 212.22,
+        "s1_infergen_eager_tps": 209.22,
+        "s2_fused_eager_tps": 306.75,
+        "s3_fused_static_eager_tps": 212.44,
+        "s4_unfused_graph_tps": 1717.61,
+        "s5_fused_graph_tps": 1956.34,
+        "s5_vs_s0": 9.22,
+        "s5_vs_s1": 9.35,
+        "s5_vs_s4_fusion_gain": 1.14
+      }
+    ],
+    "npugraph_ex_probe": {
+      "available": true,
+      "status": "ok",
+      "b1_tps": 353.53
+    }
+  },
+  "exp_d_prefix_reuse": {
+    "num_requests": 8,
+    "shared_prefix_len": 2048,
+    "suffix_len": 64,
+    "no_cache_sec": 0.1148,
+    "prefix_hit_sec": 0.0486,
+    "speedup": 2.36
+  }
+}

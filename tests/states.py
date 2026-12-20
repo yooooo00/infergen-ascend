@@ -1,6 +1,7 @@
 import os, torch, time, statistics, infergen
 from torch import nn
 from torch.nn import functional as F
+from infergen.ascend import get_device, synchronize
 
 
 class Loops(nn.Module):
@@ -30,9 +31,18 @@ class Loops(nn.Module):
 @torch.inference_mode()
 def main():
     torch.manual_seed(321)
-    m = Loops().cuda().eval()
-    x = torch.randint(257, (8, 4160), device="cuda")
-    x[:, :4096] = x[:1, :4096].clone()
+    dev = get_device()
+    prefix_len = int(os.getenv("INFERGEN_TEST_PREFIX_LEN", "4096"))
+    total_len = prefix_len + 64
+    batch = int(os.getenv("INFERGEN_TEST_BATCH", "8"))
+    if dev.type == "cuda" and "INFERGEN_TEST_PREFIX_LEN" not in os.environ:
+        vram_gb = torch.cuda.get_device_properties(dev).total_memory / (1024**3)
+        if vram_gb < 6.0:
+            prefix_len = 1024
+            total_len = prefix_len + 64
+    m = Loops().to(dev).eval()
+    x = torch.randint(257, (batch, total_len), device=dev)
+    x[:, :prefix_len] = x[:1, :prefix_len].clone()
     if os.getenv("DOUBLE"):
         m = m.double()
     e = infergen.compile(m, x[:3, :23].contiguous())
@@ -40,16 +50,16 @@ def main():
     assert len(e.slots) == 10
 
     def once(hit):
-        for i in range(8):
+        for i in range(batch):
             e.submit(i, prefix if hit else ())
         if not hit:
-            e.batch({i: x[i, :4096] for i in range(8)})
-        out = e.batch({i: x[i, 4096:] for i in reversed(range(8))})
-        for i in range(8):
+            e.batch({i: x[i, :prefix_len] for i in range(batch)})
+        out = e.batch({i: x[i, prefix_len:] for i in reversed(range(batch))})
+        for i in range(batch):
             e.finish(i)
-        return torch.stack([out[i] for i in range(8)])
+        return torch.stack([out[i] for i in range(batch)])
 
-    for length in [512, 4096]:
+    for length in [min(512, prefix_len), prefix_len]:
         e.submit("src")
         e.batch({"src": x[0, :length]})
         prefix = e.save("src")
@@ -61,7 +71,7 @@ def main():
             [(key[0], t.numel() * t.element_size()) for key, t in zip(e.slots, cache)],
         )
         assert cache[2].data_ptr() != cache[7].data_ptr()
-    ref = m(x)[:, 4096:]
+    ref = m(x)[:, prefix_len:]
     times = {}
     print("max logits", float(ref.abs().max()))
     baseline = once(False)
@@ -71,10 +81,10 @@ def main():
     for hit in (False, True):
         durations = []
         for _ in range(6):
-            torch.cuda.synchronize()
+            synchronize(dev)
             start = time.perf_counter()
             y = once(hit)
-            torch.cuda.synchronize()
+            synchronize(dev)
             durations.append(time.perf_counter() - start)
         print("hit", hit, "seconds", durations, "max", float((ref - y).abs().max()))
         torch.testing.assert_close(ref, y, rtol=1e-4, atol=1e-4)
@@ -83,7 +93,7 @@ def main():
     e.clear_prefixes()
     assert not e.prefixes
     torch.testing.assert_close(
-        e.batch({"live": x[0, 4096:]})["live"], ref[0], atol=1e-4, rtol=1e-4
+        e.batch({"live": x[0, prefix_len:]})["live"], ref[0], atol=1e-4, rtol=1e-4
     )
     e.finish("live")
     assert not e.streams

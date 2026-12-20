@@ -3,6 +3,7 @@
 import operator, time, torch, os
 from torch import nn
 from . import compile, runtime, shape, A, require, Unsupported
+from .ascend import get_device
 from vllm.compilation.decorators import support_torch_compile
 from vllm.model_executor.layers.attention.attention import Attention
 from vllm.model_executor.layers.vocab_parallel_embedding import ParallelLMHead
@@ -290,16 +291,16 @@ class Generated(nn.Module):
     def __init__(self, *, vllm_config, prefix=""):
         super().__init__()
         path = vllm_config.model_config.model
+        dev = get_device()
         net = AutoModelForCausalLM.from_pretrained(
             path,
             dtype=torch.bfloat16,
-            device_map="cuda",
             attn_implementation="sdpa",
             local_files_only=True,
-        ).eval()
+        ).to(dev).eval()
         self.embedding = net.get_input_embeddings()
-        ids = torch.arange(17, device="cuda")[None].repeat(2, 1)
-        mask = torch.ones(2, 1, 17, 17, device="cuda", dtype=torch.bool).tril()
+        ids = torch.arange(17, device=dev)[None].repeat(2, 1)
+        mask = torch.ones(2, 1, 17, 17, device=dev, dtype=torch.bool).tril()
         start = time.monotonic()
         plan = compile(Source(net), (ids, ids.clone(), mask))
         graph, w = paged(plan, vllm_config)

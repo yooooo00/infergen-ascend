@@ -17,39 +17,199 @@ def shape(n):
     return tuple(getattr(n.meta.get("val"), "shape", ()))
 
 
+def _rebind_module_tensors(gm, orig_params, orig_buffers, orig_device):
+    """Rebind meta-exported parameters/buffers back to original device tensors."""
+    for name, _ in list(gm.named_parameters()):
+        if name in orig_params:
+            parent_name, _, attr = name.rpartition(".")
+            parent = gm.get_submodule(parent_name) if parent_name else gm
+            parent._parameters[attr] = orig_params[name]
+    for name, _ in list(gm.named_buffers()):
+        if name in orig_buffers:
+            parent_name, _, attr = name.rpartition(".")
+            parent = gm.get_submodule(parent_name) if parent_name else gm
+            parent._buffers[attr] = orig_buffers[name]
+    # Handle any lifted constant attributes created during export.
+    for n in gm.graph.nodes:
+        if n.op == "get_attr":
+            parts = n.target.split(".")
+            obj = gm
+            for pt in parts[:-1]:
+                obj = getattr(obj, pt)
+            val = getattr(obj, parts[-1])
+            if isinstance(val, torch.Tensor) and val.device.type == "meta":
+                if n.target in orig_params:
+                    setattr(obj, parts[-1], orig_params[n.target])
+                elif n.target in orig_buffers:
+                    setattr(obj, parts[-1], orig_buffers[n.target])
+                else:
+                    raise Unsupported(
+                        f"meta-exported get_attr '{n.target}' could not be rebound to {orig_device}"
+                    )
+
+
 def export(source, args):
+    """Capture ATen graph with dynamic shapes.
+
+    On Ascend NPU (torch_npu 2.10+), exporting directly on NPU tensors can
+    cause torch.export to silently specialize dynamic dimensions (e.g. B, T)
+    to constants. We therefore perform decoupled capture on meta tensors
+    (zero memory copy) and rebind the resulting GraphModule back to the
+    original NPU parameters and buffers.
+    """
+    if not hasattr(torch.export.Dim, "AUTO"):
+        raise Unsupported(
+            "InferGen requires PyTorch >= 2.5 (torch.export.Dim.AUTO); "
+            "on Atlas A2/A3 please use torch & torch_npu >= 2.5 (e.g. CANN >= 8.0.RC3 / 8.5)."
+        )
     dims = tuple({i: torch.export.Dim.AUTO for i in range(a.ndim)} for a in args)
-    return torch.export.export(
-        source.eval(), args, dynamic_shapes=dims, strict=False
-    ).module()
+    use_meta = any(a.device.type == "npu" for a in args) or any(
+        p.device.type == "npu" for p in source.parameters()
+    )
+    if not use_meta:
+        return torch.export.export(
+            source.eval(), args, dynamic_shapes=dims, strict=False
+        ).module()
+
+    orig_device = args[0].device
+    orig_params = dict(source.named_parameters())
+    orig_buffers = dict(source.named_buffers())
+    saved_p, saved_b = {}, {}
+    for mod in source.modules():
+        for k, v in list(mod._parameters.items()):
+            if v is not None:
+                saved_p[(mod, k)] = v
+                mod._parameters[k] = torch.nn.Parameter(
+                    torch.empty(v.shape, dtype=v.dtype, device="meta"),
+                    requires_grad=False,
+                )
+        for k, v in list(mod._buffers.items()):
+            if v is not None:
+                saved_b[(mod, k)] = v
+                mod._buffers[k] = torch.empty(v.shape, dtype=v.dtype, device="meta")
+    meta_args = tuple(
+        torch.empty(a.shape, dtype=a.dtype, device="meta") for a in args
+    )
+    try:
+        gm = torch.export.export(
+            source.eval(), meta_args, dynamic_shapes=dims, strict=False
+        ).module()
+    finally:
+        for (mod, k), v in saved_p.items():
+            mod._parameters[k] = v
+        for (mod, k), v in saved_b.items():
+            mod._buffers[k] = v
+    _rebind_module_tensors(gm, orig_params, orig_buffers, orig_device)
+    # Rewrite any device='meta' literal kwargs captured during meta export back to orig_device.
+    for n in gm.graph.nodes:
+        if "device" in n.kwargs and isinstance(n.kwargs["device"], torch.device) and n.kwargs["device"].type == "meta":
+            new_kw = dict(n.kwargs)
+            new_kw["device"] = orig_device
+            n.kwargs = new_kw
+    gm.recompile()
+    return gm
+
+
+def _extract_invariant_subgraph(root, cond_placeholders, invariant_nodes, tok_placeholders=()):
+    """Build a standalone FX GraphModule computing step-invariant states once."""
+    if not invariant_nodes:
+        return None
+    tok_set = set(tok_placeholders)
+    cond_set = set(cond_placeholders)
+    # Track which nodes transitively depend on token-time inputs (e.g. batch sym_size from tgt_ids).
+    needed = set()
+    batch_size_nodes = set()
+    stack = list(invariant_nodes)
+    while stack:
+        node = stack.pop()
+        if node in needed:
+            continue
+        if (
+            node.op == "call_function"
+            and node.target == A.sym_size.int
+            and len(node.args) >= 2
+            and node.args[1] == 0
+            and node.args[0] not in cond_set
+        ):
+            # Rewrite batch-dim sym_size sourced from target tokens to read from cond_placeholders[0].
+            batch_size_nodes.add(node)
+            needed.add(node)
+            continue
+        needed.add(node)
+        for inp in node.all_input_nodes:
+            if inp in tok_set:
+                raise Unsupported(
+                    f"invariant state depends on token input {inp.name} via {node.format_node()}"
+                )
+            if inp not in needed:
+                stack.append(inp)
+
+    cond_g = torch.fx.Graph()
+    env = {}
+    for p in cond_placeholders:
+        env[p] = cond_g.placeholder(p.name)
+    for n in root.graph.nodes:
+        if n in batch_size_nodes:
+            env[n] = cond_g.call_function(
+                A.sym_size.int, (env[cond_placeholders[0]], 0)
+            )
+        elif n in needed and n.op != "placeholder":
+            env[n] = cond_g.node_copy(n, lambda x: env[x])
+    cond_g.output(tuple(env[n] for n in invariant_nodes))
+    cond_g.set_codegen(torch.fx.graph.CodeGen())
+    cond_g.lint()
+    return torch.fx.GraphModule(root, cond_g)
 
 
 def compile(source, example, *, last=False):
-    args = (example,) if isinstance(example, torch.Tensor) else example
-    if len(args) not in (1, 2, 3) or args[0].ndim != 2:
+    args = (example,) if isinstance(example, torch.Tensor) else tuple(example)
+    if len(args) < 1 or args[0].ndim != 2:
         raise Unsupported("expected B,T token IDs")
     ids = args[0]
-    if len(args) >= 2 and not torch.equal(
-        args[1], torch.arange(ids.size(1), device=ids.device)[None].expand_as(ids)
-    ):
-        raise Unsupported("expected absolute positions")
-    if len(args) == 3:
-        mask = args[2]
+    t_len = ids.size(1)
+    n_tok = 1
+    if len(args) > n_tok:
+        nxt = args[n_tok]
         if (
-            mask.dtype != torch.bool
-            or mask.shape != (ids.size(0), 1, ids.size(1), ids.size(1))
-            or not torch.equal(mask, torch.ones_like(mask).tril())
+            nxt.dtype in (torch.int32, torch.int64)
+            and nxt.shape == ids.shape
+            and torch.equal(
+                nxt, torch.arange(t_len, device=ids.device)[None].expand_as(ids)
+            )
         ):
-            raise Unsupported("expected dense causal mask")
-    return lower(export(source, args), last)
+            n_tok += 1
+    if len(args) > n_tok:
+        nxt = args[n_tok]
+        if (
+            nxt.dtype == torch.bool
+            and nxt.ndim == 4
+            and nxt.shape == (ids.size(0), 1, t_len, t_len)
+            and torch.equal(nxt, torch.ones_like(nxt).tril())
+        ):
+            n_tok += 1
+    cond_args = args[n_tok:]
+    for ci, c in enumerate(cond_args):
+        if any(d == t_len for d in c.shape[1:]):
+            raise Unsupported(
+                f"conditioning arg {ci} shape {tuple(c.shape)} collides with target length T={t_len}; "
+                "use a distinct example length for conditioning tensors"
+            )
+    if n_tok > 3:
+        raise Unsupported("expected at most 3 token-time inputs (ids, pos, mask)")
+    return lower(export(source, args), last, n_tok=n_tok)
 
 
-def lower(root, last=False):
-    # Input ABI: token ids, optional absolute positions and optional dense causal mask.
+def lower(root, last=False, n_tok=None):
+    # Input ABI: token ids, optional absolute positions, optional dense causal mask,
+    # and optional trailing step-invariant conditioning tensors (e.g. encoder outputs).
     g = root.graph
     inputs = [n for n in g.nodes if n.op == "placeholder"]
-    if len(inputs) == 3:
-        for user in inputs[2].users:
+    if n_tok is None:
+        n_tok = len(inputs)
+    tok_inputs = inputs[:n_tok]
+    cond_inputs = inputs[n_tok:]
+    if n_tok == 3:
+        for user in tok_inputs[2].users:
             require(
                 user.target
                 in (
@@ -66,11 +226,11 @@ def lower(root, last=False):
     for n in g.nodes:
         if n.target == A.cumsum.default and n.args[0].target == A.histc.default:
             try:
-                local.update(recognize(n, inputs))
+                local.update(recognize(n, tok_inputs))
             except (IndexError, TypeError, AttributeError, ValueError) as err:
                 raise Unsupported(n.format_node()) from err
-    t = str(shape(inputs[0])[1])
-    require(not t.isdigit(), inputs[0])
+    t = str(shape(tok_inputs[0])[1])
+    require(not t.isdigit(), tok_inputs[0])
     axes = {n.name: [i for i, d in enumerate(shape(n)) if str(d) == t] for n in g.nodes}
     out = next(n for n in g.nodes if n.op == "output")
     (result,) = out.args[0]
@@ -82,6 +242,8 @@ def lower(root, last=False):
     slots = []
     updates = []
     histories = {}
+    invariants = {}
+    invariant_nodes = []
 
     def call(fn, *a):
         return g.call_function(fn, a)
@@ -92,6 +254,15 @@ def lower(root, last=False):
         pair = call(fn, old, *a)
         updates.append(call(operator.getitem, pair, 1))
         return call(operator.getitem, pair, 0)
+
+    def hoist_invariant(n):
+        if n not in invariants:
+            old = call(operator.getitem, state, len(slots))
+            slots.append(("invariant", n.name))
+            updates.append(old)
+            invariants[n] = old
+            invariant_nodes.append(n)
+        return invariants[n]
 
     def axis(n):
         ax = axes[n.name]
@@ -136,34 +307,61 @@ def lower(root, last=False):
             if fn == A.scaled_dot_product_attention.default:
                 q, k, v = a[:3]
                 mask = a[3] if len(a) > 3 else None
-                require(
-                    (len(a) < 5 or a[4] == 0)
-                    and (
-                        (len(a) > 5 and a[5] and mask is None)
-                        or (len(inputs) == 3 and mask is inputs[2])
-                    ),
-                    n,
-                )
-                require(axis(q) == 2 and len(shape(q)) == 4, q)
-                from .latent import match, packed, reference
-
-                rule = match(k, v)
-                if rule:
-                    x, r, w, h, dk, dv = rule
-                    require(axis(x) == 1 and axis(r) == 2, n)
-                    z = store(
-                        ("latent", x.name, shape(x)[-1] + shape(r)[-1]), packed, x, r
+                is_causal_flag = len(a) > 5 and bool(a[5])
+                if not axes[k.name] and not axes[v.name]:
+                    # Encoder-decoder cross-attention: K/V are independent of target time axis T.
+                    require(
+                        (len(a) < 5 or a[4] == 0)
+                        and mask is None
+                        and not is_causal_flag,
+                        n,
                     )
-                    y = call(reference, q, z, w, h, dk, dv, n.kwargs.get("scale"))
-                else:
+                    require(axis(q) == 2 and len(shape(q)) == 4, q)
+                    ku = unwrap(k)
+                    vu = unwrap(v)
+                    k_cached = hoist_invariant(ku)
+                    v_cached = hoist_invariant(vu)
                     y = call(
-                        rt.attend,
+                        rt.cross_attend,
                         q,
-                        kv(unwrap(k), None),
-                        kv(unwrap(v), None),
+                        k_cached,
+                        v_cached,
                         n.kwargs.get("scale"),
-                        None,
                     )
+                else:
+                    require(
+                        (len(a) < 5 or a[4] == 0)
+                        and (
+                            (is_causal_flag and mask is None)
+                            or (n_tok == 3 and mask is tok_inputs[2])
+                        ),
+                        n,
+                    )
+                    require(axis(q) == 2 and len(shape(q)) == 4, q)
+                    from .latent import match, packed, reference
+
+                    rule = match(k, v)
+                    if rule:
+                        x, r, w, h, dk, dv = rule
+                        require(axis(x) == 1 and axis(r) == 2, n)
+                        z = store(
+                            ("latent", x.name, shape(x)[-1] + shape(r)[-1]),
+                            packed,
+                            x,
+                            r,
+                        )
+                        y = call(
+                            reference, q, z, w, h, dk, dv, n.kwargs.get("scale")
+                        )
+                    else:
+                        y = call(
+                            rt.attend,
+                            q,
+                            kv(unwrap(k), None),
+                            kv(unwrap(v), None),
+                            n.kwargs.get("scale"),
+                            None,
+                        )
             elif fn == A.matmul.default and a[0].target == A.tril.default:
                 tri, v = a
                 score = tri.args[0]
@@ -214,7 +412,18 @@ def lower(root, last=False):
             axes[z.name] = [1]
             result.args = (z,) + result.args[1:]
     out.args = ((result, tuple(updates)),)
+    cond_gm = None
+    if invariant_nodes:
+        # Must extract before DCE, since hoisting detached these nodes from output.
+        cond_gm = _extract_invariant_subgraph(
+            root, cond_inputs, invariant_nodes, tok_inputs
+        )
     g.eliminate_dead_code()
+    if invariant_nodes:
+        for p in cond_inputs:
+            require(len(p.users) == 0, p)
+            g.erase_node(p)
+        g.eliminate_dead_code()
     for n in g.nodes:
         if (
             n in local
@@ -223,6 +432,7 @@ def lower(root, last=False):
             in (
                 operator.getitem,
                 rt.attend,
+                rt.cross_attend,
                 rt.history,
                 packed,
                 reference,
@@ -275,6 +485,9 @@ def lower(root, last=False):
             )
         elif op == "split_with_sizes":
             require(a[2] % len(shape(a[0])) != axis(a[0]), n)
+        elif op == "chunk":
+            dim = a[2] if len(a) > 2 else 0
+            require(dim % len(shape(a[0])) != axis(a[0]), n)
         elif op == "rms_norm":
             require(axis(a[0]) < len(shape(a[0])) - len(a[1]), n)
         elif op == "linear":
@@ -297,4 +510,4 @@ def lower(root, last=False):
     g.set_codegen(torch.fx.graph.CodeGen())
     g.lint()
     gm = torch.fx.GraphModule(root, g)
-    return rt.Engine(gm, slots, axes, len(inputs))
+    return rt.Engine(gm, slots, axes, n_tok, cond_gm=cond_gm, n_cond=len(cond_inputs))

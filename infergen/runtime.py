@@ -2,6 +2,7 @@
 
 import torch
 from torch.nn import functional as F
+from . import ascend
 
 
 def history(old, x, window):
@@ -19,13 +20,24 @@ def attend(q, k, v, scale, window):
         mask = lag >= 0
         if window is not None:
             mask &= lag <= window
-    return F.scaled_dot_product_attention(
+    return ascend.sdpa_compat(
         q,
         k,
         v,
         attn_mask=mask,
         is_causal=mask is None and t == s and t > 1,
-        enable_gqa=q.size(1) != k.size(1),
+        scale=scale,
+    )
+
+
+def cross_attend(q, k, v, scale):
+    """Non-causal cross-attention against hoisted invariant encoder K/V states."""
+    return ascend.sdpa_compat(
+        q,
+        k,
+        v,
+        attn_mask=None,
+        is_causal=False,
         scale=scale,
     )
 
@@ -58,20 +70,37 @@ def contraction(old, q, k, v):
 
 
 class Engine:
-    def __init__(self, gm, slots, axes, signature):
+    def __init__(self, gm, slots, axes, signature, cond_gm=None, n_cond=0):
         self.graph = gm
         self.slots = slots
         self.axes = axes
         self.signature = signature
+        self.cond_gm = cond_gm
+        self.n_cond = n_cond
+        self._invariant_indices = [
+            i for i, s in enumerate(slots) if s[0] == "invariant"
+        ]
         self.streams = {}
         self.prefixes = {}
         self.prefix_limit = 32
 
     @torch.inference_mode()
-    def step(self, ids, state=None):
+    def step(self, ids, state=None, *cond_args):
         if ids.ndim != 2 or ids.size(1) == 0:
             raise ValueError("expected nonempty B,T")
-        offset, cache = (0, (None,) * len(self.slots)) if state is None else state
+        if state is None:
+            cache_list = [None] * len(self.slots)
+            if self.cond_gm is not None:
+                if len(cond_args) != self.n_cond:
+                    raise ValueError(
+                        f"expected {self.n_cond} conditioning tensors on prefill, got {len(cond_args)}"
+                    )
+                inv_vals = self.cond_gm(*cond_args)
+                for idx, val in zip(self._invariant_indices, inv_vals):
+                    cache_list[idx] = val
+            offset, cache = 0, tuple(cache_list)
+        else:
+            offset, cache = state
         args = [ids]
         if self.signature >= 2:
             args.append(

@@ -1,0 +1,146 @@
+{
+  "preset": "npu",
+  "device": "npu (Ascend950DT_9592)",
+  "dtype": "torch.bfloat16",
+  "pytorch": "2.10.0+cpu",
+  "expand_gqa": "0",
+  "firered_aed": [
+    {
+      "model": "FireRedAED-Small",
+      "enc_len": 500,
+      "gen_len": 64,
+      "recompute_tps": 178.14,
+      "handwritten_tps": 198.67,
+      "infergen_eager_tps": 166.4,
+      "infergen_graph_tps": 455.19,
+      "graph_backend": "npu-graph",
+      "eager_vs_recompute": 0.93,
+      "graph_vs_recompute": 2.56,
+      "graph_vs_handwritten": 2.29
+    },
+    {
+      "model": "FireRedAED-Small",
+      "enc_len": 500,
+      "gen_len": 256,
+      "recompute_tps": 176.04,
+      "handwritten_tps": 196.21,
+      "infergen_eager_tps": 181.26,
+      "infergen_graph_tps": 459.61,
+      "graph_backend": "npu-graph",
+      "eager_vs_recompute": 1.03,
+      "graph_vs_recompute": 2.61,
+      "graph_vs_handwritten": 2.34
+    },
+    {
+      "model": "FireRedAED-Small",
+      "enc_len": 500,
+      "gen_len": 512,
+      "recompute_tps": 95.53,
+      "handwritten_tps": 160.62,
+      "infergen_eager_tps": 136.11,
+      "infergen_graph_tps": 448.68,
+      "graph_backend": "npu-graph",
+      "eager_vs_recompute": 1.42,
+      "graph_vs_recompute": 4.7,
+      "graph_vs_handwritten": 2.79
+    }
+  ],
+  "cosy_qwen": [
+    {
+      "model": "CosyQwen-Small",
+      "batch": 1,
+      "prompt_len": 128,
+      "gen_len": 128,
+      "recompute_tps": 29.81,
+      "infergen_eager_tps": 28.74,
+      "infergen_graph_tps": 341.89,
+      "graph_backend": "npu-graph",
+      "eager_vs_recompute": 0.96,
+      "graph_vs_recompute": 11.47,
+      "graph_vs_eager": 11.9
+    },
+    {
+      "model": "CosyQwen-Small",
+      "batch": 1,
+      "prompt_len": 512,
+      "gen_len": 128,
+      "recompute_tps": 29.61,
+      "infergen_eager_tps": 27.53,
+      "infergen_graph_tps": 316.11,
+      "graph_backend": "npu-graph",
+      "eager_vs_recompute": 0.93,
+      "graph_vs_recompute": 10.67,
+      "graph_vs_eager": 11.48
+    },
+    {
+      "model": "CosyQwen-Small",
+      "batch": 1,
+      "prompt_len": 2048,
+      "gen_len": 128,
+      "recompute_tps": 29.57,
+      "infergen_eager_tps": 27.67,
+      "infergen_graph_tps": 268.85,
+      "graph_backend": "npu-graph",
+      "eager_vs_recompute": 0.94,
+      "graph_vs_recompute": 9.09,
+      "graph_vs_eager": 9.72
+    },
+    {
+      "model": "CosyQwen-Small",
+      "batch": 8,
+      "prompt_len": 512,
+      "gen_len": 128,
+      "recompute_tps": 236.46,
+      "infergen_eager_tps": 209.66,
+      "infergen_graph_tps": 1715.62,
+      "graph_backend": "npu-graph",
+      "eager_vs_recompute": 0.89,
+      "graph_vs_recompute": 7.26,
+      "graph_vs_eager": 8.18
+    }
+  ],
+  "hybrid_conv": [
+    {
+      "model": "HybridConv-Small",
+      "prompt_len": 128,
+      "gen_len": 128,
+      "recompute_tps": 105.99,
+      "infergen_eager_tps": 90.21,
+      "infergen_graph_tps": 930.9,
+      "graph_backend": "npu-graph",
+      "eager_vs_recompute": 0.85,
+      "graph_vs_recompute": 8.78,
+      "graph_vs_eager": 10.32,
+      "conv_state_kb": 66.0,
+      "kv_state_kb": 640.0
+    },
+    {
+      "model": "HybridConv-Small",
+      "prompt_len": 512,
+      "gen_len": 128,
+      "recompute_tps": 64.29,
+      "infergen_eager_tps": 89.91,
+      "infergen_graph_tps": 859.82,
+      "graph_backend": "npu-graph",
+      "eager_vs_recompute": 1.4,
+      "graph_vs_recompute": 13.37,
+      "graph_vs_eager": 9.56,
+      "conv_state_kb": 66.0,
+      "kv_state_kb": 2560.0
+    },
+    {
+      "model": "HybridConv-Small",
+      "prompt_len": 2048,
+      "gen_len": 128,
+      "recompute_tps": 63.3,
+      "infergen_eager_tps": 88.38,
+      "infergen_graph_tps": 771.69,
+      "graph_backend": "npu-graph",
+      "eager_vs_recompute": 1.4,
+      "graph_vs_recompute": 12.19,
+      "graph_vs_eager": 8.73,
+      "conv_state_kb": 66.0,
+      "kv_state_kb": 10240.0
+    }
+  ]
+}

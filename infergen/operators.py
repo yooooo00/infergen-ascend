@@ -11,7 +11,10 @@ def window_attention(
 ) -> torch.Tensor:
     if q.dtype == torch.float32:
         return reference_window(q, k, v, left, scale)
-    import flash_attn_interface as fa
+    try:
+        import flash_attn_interface as fa
+    except ImportError:
+        return reference_window(q, k, v, left, scale)
 
     out = fa.flash_attn_func(
         q[None],
@@ -99,6 +102,8 @@ def post(base, q, k, v, weights, lse, *, scaling, window, seq_lens):
     return postmix(base, q, k, v, *weights, scaling, window)
 
 
+from . import ascend
+
 def reference_window(q, k, v, left, scale):
     n = q.size(0)
     s = k.size(0)
@@ -111,12 +116,14 @@ def reference_window(q, k, v, left, scale):
             lo, end, device=q.device
         )
         out.append(
-            F.scaled_dot_product_attention(
-                q[i:hi].transpose(0, 1),
-                k[lo:end].transpose(0, 1),
-                v[lo:end].transpose(0, 1),
+            ascend.sdpa_compat(
+                q[i:hi].transpose(0, 1).unsqueeze(0),
+                k[lo:end].transpose(0, 1).unsqueeze(0),
+                v[lo:end].transpose(0, 1).unsqueeze(0),
                 attn_mask=(lag >= 0) & (lag <= left),
                 scale=scale,
-            ).transpose(0, 1)
+            )
+            .squeeze(0)
+            .transpose(0, 1)
         )
     return torch.cat(out).contiguous()
