@@ -64,7 +64,15 @@ def export(source, args):
             "InferGen requires PyTorch >= 2.5 (torch.export.Dim.AUTO); "
             "on Atlas A2/A3 please use torch & torch_npu >= 2.5 (e.g. CANN >= 8.0.RC3 / 8.5)."
         )
-    dims = tuple({i: torch.export.Dim.AUTO for i in range(a.ndim)} for a in args)
+    def _dyn_spec(a):
+        if a.ndim == 4:
+            return {0: torch.export.Dim.AUTO, 2: torch.export.Dim.AUTO, 3: torch.export.Dim.AUTO}
+        if a.ndim == 3 and a.is_floating_point():
+            # Keep hidden/channel dim static for (B, S, D) conditioning tensors (e.g. Whisper enc_out).
+            return {0: torch.export.Dim.AUTO, 1: torch.export.Dim.AUTO}
+        return {i: torch.export.Dim.AUTO for i in range(a.ndim)}
+
+    dims = tuple(_dyn_spec(a) for a in args)
     use_meta = any(a.device.type == "npu" for a in args) or any(
         p.device.type == "npu" for p in source.parameters()
     )
@@ -422,28 +430,58 @@ def lower(root, last=False, n_tok=None):
                 y = store(("summary", n.name), rt.contraction, q, k, v)
             elif fn == A.conv1d.default:
                 x, w = a[:2]
+                width = shape(w)[-1] - 1
                 pad = x.args[1] if x.target == A.pad.default else ()
-                require(
+                if (
                     len(pad) == 2
-                    and pad[0] == shape(w)[-1] - 1 > 0
+                    and pad[0] == width > 0
                     and pad[1] == 0
-                    and len(x.args) == 2,
-                    n,
-                )
-                require(
-                    axis(x.args[0]) == 2
-                    and all(list(i) == [j] for i, j in zip(a[3:6], [1, 0, 1])),
-                    n,
-                )
-                y = store(
-                    ("window", x.name, pad[0]),
-                    rt.conv,
-                    x.args[0],
-                    w,
-                    a[2] if len(a) > 2 else None,
-                    a[6] if len(a) > 6 else 1,
-                    pad[0],
-                )
+                    and len(x.args) == 2
+                    and axis(x.args[0]) == 2
+                    and all(list(i) == [j] for i, j in zip(a[3:6], [1, 0, 1]))
+                ):
+                    y = store(
+                        ("window", x.name, pad[0]),
+                        rt.conv,
+                        x.args[0],
+                        w,
+                        a[2] if len(a) > 2 else None,
+                        a[6] if len(a) > 6 else 1,
+                        pad[0],
+                    )
+                else:
+                    # Pattern 2 (HF Lfm2ShortConv / Mamba): conv1d(x, padding=[K-1]) + slice(dim=2, 0, T)
+                    users = list(n.users)
+                    u = users[0] if len(users) == 1 else None
+                    require(
+                        width > 0
+                        and axis(x) == 2
+                        and all(list(i) == [j] for i, j in zip(a[3:6], [1, width, 1]))
+                        and u is not None
+                        and u.target == A.slice.Tensor
+                        and len(u.args) >= 4
+                        and u.args[1] % len(shape(n)) == 2
+                        and u.args[2] in (0, None)
+                        and str(shape(u)[2]) == str(shape(x)[2]),
+                        n,
+                    )
+                    y = store(
+                        ("window", n.name, width),
+                        rt.conv,
+                        x,
+                        w,
+                        a[2] if len(a) > 2 else None,
+                        a[6] if len(a) > 6 else 1,
+                        width,
+                    )
+                    y.meta.update(u.meta)
+                    axes[y.name] = axes[u.name]
+                    u.replace_all_uses_with(y)
+                    g.erase_node(u)
+                    g.erase_node(n)
+                    if result is u:
+                        result = y
+                    continue
             elif fn == A.cumsum.default and a[1] % len(shape(a[0])) == axis(a[0]):
                 y = store(("carry", n.name), rt.scan, a[0], a[1], n.kwargs.get("dtype"))
             else:

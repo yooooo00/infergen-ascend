@@ -46,9 +46,19 @@ Isolated single-card **Ascend 950DT** runs (`vLLM-Ascend v0.30.0.post2-a5` with 
 | **Qwen/Qwen3-4B** | `P=256` | 40.89 tok/s | **115.68 tok/s** (compile `11.3s`) | 176.83 tok/s (init `40.7s`) | **65.4%** | **2.83×** |
 | **Qwen/Qwen3-4B** | `P=1024` | 40.67 tok/s | **94.64 tok/s** | 169.38 tok/s | **55.9%** | **2.33×** |
 
-> **Direct `torch.compile` probe** ([benchmarks/ascend950_torch_compile_probe.json](./benchmarks/ascend950_torch_compile_probe.json)): On Ascend 950DT (`CANN 9.2.0` / `torch_npu 2.10`), wrapping native HF `Qwen3-0.6B` (`DynamicCache` or `StaticCache`) directly with `torch.compile(backend="npugraph_ex")` fails graph capture (`107025`), and compiling cache-free `nanogpt_ascend` (`inductor` / `npugraph_ex`) hits Dynamo's `recompile_limit (8)` as sequence length grows (`252~304 tok/s` vs. `InferGen-Ascend` `883~894 tok/s`, **2.9×~3.4×** faster).
+### 2. Real Non-Standard Open-Source Models (`LFM2` Hybrid & `Whisper-small`)
 
-### 2. Additional Real Pretrained Checkpoints & Upstream Baselines
+Measured on single-card **Ascend 950DT** (`CANN 9.2.0`, `torch_npu 2.10.0.post7`, `transformers 5.14.1`, `vLLM-Ascend v0.30.0.post2-a5`, `BF16`, `B=1, G=64`; full JSON in [benchmarks/ascend950_real_nonstd.json](./benchmarks/ascend950_real_nonstd.json)):
+
+| Real Pretrained Model | Architecture | Compile | Baseline (tok/s) | **InferGen-Ascend** | Speedup | Highlights |
+| :--- | :--- | :---: | :--- | ---: | :--- | :--- |
+| **LiquidAI/LFM2-350M** (`354M`) | Short-Conv + GQA Hybrid | `4.2s` | HF hybrid cache: 120.8 / 134.0<br>`vLLM-Ascend` (eager\*): 76.7 / 67.3 | **653.9 / 619.3 tok/s** | **8.5×–9.2×** vs. vLLM<br>**4.6×–5.4×** vs. HF | Auto-derived `10` conv windows + `12` KV slots (`P=256 / 1024`) |
+| **LiquidAI/LFM2.5-1.2B-Instruct** (`1.17B`) | Short-Conv + GQA Hybrid | `4.1s` | HF hybrid cache: 133.8 / 135.7<br>`vLLM-Ascend` (eager\*): 81.2 / 81.8 | **454.0 / 418.1 tok/s** | **5.1×–5.6×** vs. vLLM<br>**3.1×–3.4×** vs. HF | Auto-derived `10` conv windows + `12` KV slots (`P=256 / 1024`) |
+| **openai/whisper-small** (`242M`) | Encoder-Decoder ASR | `3.9s` | HF `EncoderDecoderCache`: 181.4 (`Enc=1500`) | **541.7 tok/s** | **2.99×** vs. HF | Auto-hoisted `24` cross-attn KV slots; **64/64 exact token match** |
+
+> \* On Ascend 950DT with `vLLM-Ascend v0.30.0.post2-a5`, graph capture init failed for LFM2 (`LocalScalarDenseNpu 107027`), so `vLLM-Ascend` ran with `enforce_eager=True`. On cache-free `Ascend-SACT/nanogpt_ascend` (GPT-2 124M), direct `torch.compile` (`inductor`/`npugraph_ex`) hits Dynamo's `recompile_limit (8)` (`252–304 tok/s`), while `InferGen-Ascend` reaches `883–894 tok/s` (**2.9×–3.4×**, [ascend950_torch_compile_probe.json](./benchmarks/ascend950_torch_compile_probe.json)).
+
+### 3. Additional Real Pretrained Checkpoints & Upstream Baselines
 
 Using official pretrained weights (`transformers 5.2.0`, `BF16`, `B=1`, random token prompts for throughput including prefill and excluding initial graph capture; full JSON in [benchmarks/ascend950_real_models.json](./benchmarks/ascend950_real_models.json)), comparing against unmodified HuggingFace `DynamicCache` (`use_cache=True`), HF recompute (`use_cache=False`), and unmodified [Ascend-SACT/nanogpt_ascend](https://gitcode.com/Ascend-SACT/nanogpt_ascend):
 
@@ -63,7 +73,7 @@ Using official pretrained weights (`transformers 5.2.0`, `BF16`, `B=1`, random t
 > \* `Qwen/Qwen3-0.6B` is officially 596M with tied embeddings; when loaded under `transformers 5.2.0` in this run, `lm_head.weight` and `embed_tokens.weight` were materialized separately (`751.63M` summed parameters in JSON).
 > **BF16 accuracy note**: On a single real prompt (64 greedy steps), `Qwen3-0.6B`, `Qwen2.5-0.5B-Instruct`, and `GPT-2 124M` matched their baselines at `64/64`, `17/64`, and `9/64` token positions respectively, with 16-step teacher-forced logits `max_abs` of `0.281`, `0.344`, and `1.0`. The divergence causes for the latter two under BF16 remain to be analyzed with multi-prompt and FP32 comparisons. Note also that the recorded HF baseline runs computed full-sequence logits whereas InferGen used `last=True`; `benchmarks/bench_real_models.py` now enables `logits_to_keep=1` for HF baselines on future runs.
 
-### 3. Custom & Long-Tail Architectures (Synthetic Configs)
+### 4. Custom & Long-Tail Architectures (Synthetic Configs)
 
 Synthetic weights (`transformers 5.13.0`, `BF16`, full JSON in [benchmarks/ascend950_comprehensive.json](./benchmarks/ascend950_comprehensive.json)) validating architectures that lack native serving-engine support:
 

@@ -1,0 +1,157 @@
+{
+  "device": "npu (Ascend950DT_9592)",
+  "dtype": "bfloat16",
+  "stack": "CANN 9.2.0, torch_npu 2.10.0.post7, transformers 5.14.1, vllm-ascend 0.30.0.post2-a5",
+  "infergen_vs_hf": [
+    {
+      "model": "LiquidAI/LFM2-350M",
+      "architecture": "Short-Conv + GQA Hybrid",
+      "num_params_m": 354.48,
+      "compile_sec": 4.208,
+      "slot_kinds": {
+        "history": 12,
+        "window": 10
+      },
+      "fuse_stats": {
+        "packed_linear_groups": 22,
+        "packed_linear_main": 22,
+        "packed_linear_cond": 0,
+        "rmsnorm_fused": 45
+      },
+      "graph_backend": "npu-graph",
+      "real_prompt_match_vs_hf_cache": "8/64",
+      "first_divergence_step": 8,
+      "rows": [
+        {
+          "prompt_len": 256,
+          "gen_len": 64,
+          "hf_hybrid_cache_tps": 120.76,
+          "infergen_ascend_tps": 653.92,
+          "speedup_vs_hf_cache": 5.42,
+          "graph_backend": "npu-graph"
+        },
+        {
+          "prompt_len": 1024,
+          "gen_len": 64,
+          "hf_hybrid_cache_tps": 134.01,
+          "infergen_ascend_tps": 619.34,
+          "speedup_vs_hf_cache": 4.62,
+          "graph_backend": "npu-graph"
+        }
+      ]
+    },
+    {
+      "model": "LiquidAI/LFM2.5-1.2B-Instruct",
+      "architecture": "Short-Conv + GQA Hybrid",
+      "num_params_m": 1170.34,
+      "compile_sec": 4.1,
+      "slot_kinds": {
+        "history": 12,
+        "window": 10
+      },
+      "fuse_stats": {
+        "packed_linear_groups": 22,
+        "packed_linear_main": 22,
+        "packed_linear_cond": 0,
+        "rmsnorm_fused": 45
+      },
+      "graph_backend": "npu-graph",
+      "real_prompt_match_vs_hf_cache": "19/64",
+      "first_divergence_step": 16,
+      "rows": [
+        {
+          "prompt_len": 256,
+          "gen_len": 64,
+          "hf_hybrid_cache_tps": 133.76,
+          "infergen_ascend_tps": 454.04,
+          "speedup_vs_hf_cache": 3.39,
+          "graph_backend": "npu-graph"
+        },
+        {
+          "prompt_len": 1024,
+          "gen_len": 64,
+          "hf_hybrid_cache_tps": 135.74,
+          "infergen_ascend_tps": 418.07,
+          "speedup_vs_hf_cache": 3.08,
+          "graph_backend": "npu-graph"
+        }
+      ]
+    },
+    {
+      "model": "openai/whisper-small",
+      "architecture": "Encoder-Decoder ASR",
+      "num_params_m": 241.73,
+      "decoder_params_m": 153.58,
+      "compile_sec": 3.893,
+      "slot_kinds": {
+        "history": 24,
+        "invariant": 24
+      },
+      "fuse_stats": {
+        "packed_linear_groups": 14,
+        "packed_linear_main": 12,
+        "packed_linear_cond": 2,
+        "rmsnorm_fused": 0
+      },
+      "graph_backend": "npu-graph",
+      "match_vs_hf_cache": "64/64",
+      "first_divergence_step": 64,
+      "rows": [
+        {
+          "enc_len": 1500,
+          "gen_len": 64,
+          "hf_enc_dec_cache_tps": 181.37,
+          "infergen_ascend_tps": 541.66,
+          "speedup_vs_hf_cache": 2.99,
+          "graph_backend": "npu-graph"
+        }
+      ]
+    }
+  ],
+  "vllm_ascend_lfm2_probe": {
+    "LiquidAI/LFM2-350M": {
+      "graph": {
+        "status": "error",
+        "error": "NPUModelRunner init failed (LocalScalarDenseNpu 107027 during graph capture)"
+      },
+      "eager": {
+        "status": "ok",
+        "init_sec": 16.1,
+        "rows": [
+          {
+            "prompt_len": 256,
+            "gen_len": 64,
+            "vllm_ascend_tps": 76.69
+          },
+          {
+            "prompt_len": 1024,
+            "gen_len": 64,
+            "vllm_ascend_tps": 67.26
+          }
+        ]
+      }
+    },
+    "LiquidAI/LFM2.5-1.2B-Instruct": {
+      "graph": {
+        "status": "error",
+        "error": "NPUModelRunner init failed (LocalScalarDenseNpu 107027 during graph capture)"
+      },
+      "eager": {
+        "status": "ok",
+        "init_sec": 16.91,
+        "rows": [
+          {
+            "prompt_len": 256,
+            "gen_len": 64,
+            "vllm_ascend_tps": 81.15
+          },
+          {
+            "prompt_len": 1024,
+            "gen_len": 64,
+            "vllm_ascend_tps": 81.75
+          }
+        ]
+      }
+    }
+  }
+}
