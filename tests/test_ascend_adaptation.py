@@ -388,6 +388,60 @@ def test_review_edge_cases(dev):
 
     print("[PASS] Edge-case regressions (eps=None, latent rejection, runner guards)")
 
+    # 4) LayerNorm, split, and eval-dropout positive/negative compiler rules.
+    class LayerNormSplitDropoutLM(nn.Module):
+        def __init__(self, vocab=64, d=32):
+            super().__init__()
+            self.emb = nn.Embedding(vocab, d)
+            self.ln = nn.LayerNorm(d)
+            self.proj = nn.Linear(d, d * 2, bias=False)
+            self.drop = nn.Dropout(0.1)
+            self.head = nn.Linear(d, vocab, bias=False)
+
+        def forward(self, ids):
+            x = self.drop(self.ln(self.emb(ids)))
+            a, b = self.proj(x).split(32, dim=-1)
+            return self.head(a + b)
+
+    m_ok = LayerNormSplitDropoutLM().to(dev).eval()
+    eng_ok = infergen.compile(m_ok, (ex,))
+    ref_ok = m_ok(ex)
+    got_ok, _ = eng_ok.step(ex)
+    torch.testing.assert_close(got_ok, ref_ok, atol=1e-4, rtol=1e-4)
+
+    # Negative: split along time axis must be rejected.
+    class BadTimeSplit(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.emb = nn.Embedding(64, 16)
+
+        def forward(self, ids):
+            a, _ = self.emb(ids).split(4, dim=1)
+            return a
+
+    try:
+        infergen.compile(BadTimeSplit().to(dev).eval(), (torch.randint(64, (2, 8), device=dev),))
+        raise AssertionError("Expected Unsupported for time-axis split")
+    except infergen.Unsupported:
+        pass
+
+    # Negative: training-mode dropout must be rejected.
+    class BadTrainDropout(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.emb = nn.Embedding(64, 16)
+
+        def forward(self, ids):
+            return F.dropout(self.emb(ids), p=0.1, training=True)
+
+    try:
+        infergen.compile(BadTrainDropout().to(dev).eval(), (ex,))
+        raise AssertionError("Expected Unsupported for training-mode dropout")
+    except infergen.Unsupported:
+        pass
+
+    print("[PASS] Compiler rules (layer_norm, split, eval-dropout positive & negative)")
+
 
 def main():
     dev = get_device()

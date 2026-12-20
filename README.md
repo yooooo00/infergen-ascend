@@ -33,26 +33,40 @@ Requires **PyTorch / `torch_npu >= 2.5`** (for `torch.export.Dim.AUTO`).
 
 ## Benchmarks
 
-Measured on a single **Ascend 950DT** card (`CANN 9.2.0`, `torch_npu 2.10.0.post7`, `transformers 5.13.0`, `BF16`). All benchmarks below use **synthetic configurations and randomly initialized weights** to measure throughput; numerical equivalence of the compiler and static runner is verified in FP32 unit tests (`tests/test_ascend_adaptation.py`, `atol=1e-4`, observed `max_abs <= 1e-6`). Full raw JSON output is in [benchmarks/ascend950_comprehensive.json](./benchmarks/ascend950_comprehensive.json).
+Measured on a single **Ascend 950DT** card (`CANN 9.2.0`, `torch_npu 2.10.0.post7`, `BF16`). Compiler numerical equivalence on small FP32 test models is verified in `tests/test_ascend_adaptation.py` (`atol=1e-4`, observed `max_abs <= 1e-6`) and `tests/rules.py` (`max_abs <= 1.5e-6`).
 
-### Throughput on Standard & Custom Architectures
+### 1. Real Pretrained Checkpoints vs. Upstream Baselines
+
+Using official pretrained weights (`transformers 5.2.0`, `BF16`, `B=1`, random token prompts for throughput including prefill and excluding initial graph capture; full JSON in [benchmarks/ascend950_real_models.json](./benchmarks/ascend950_real_models.json)), comparing against unmodified HuggingFace `DynamicCache` (`use_cache=True`), HF recompute (`use_cache=False`), and unmodified [Ascend-SACT/nanogpt_ascend](https://gitcode.com/Ascend-SACT/nanogpt_ascend):
+
+| Pretrained Model | Workload | Compile | Upstream Baseline (tok/s) | InferGen-Ascend (tok/s) | Speedup vs. Baseline | Notes |
+| :--- | :--- | ---: | ---: | ---: | ---: | :--- |
+| **Qwen/Qwen3-0.6B** (`0.6B`\* ) | `P=256, G=64` | `8.16s` | 53.13 (HF `DynamicCache`) | **272.57** | **5.13×** | `64/64` greedy positions match HF cache (`5.17×` vs. recompute) |
+| **Qwen/Qwen3-0.6B** (`0.6B`\* ) | `P=2048, G=64` | — | 39.97 (HF `DynamicCache`) | **180.32** | **4.51×** | `13.37×` vs. HF recompute (`13.48 tok/s`); `56` packed linears |
+| **Qwen/Qwen2.5-0.5B-Instruct** (`494M`) | `P=256, G=64` | `6.04s` | 19.87 (HF `DynamicCache`) | **303.28** | **15.27×** | `16.95×` vs. HF recompute (`17.89 tok/s`); `48` packed linears |
+| **Qwen/Qwen2.5-0.5B-Instruct** (`494M`) | `P=2048, G=64` | — | 19.11 (HF `DynamicCache`) | **247.19** | **12.93×** | `13.25×` vs. HF recompute (`18.66 tok/s`); `49` fused RMSNorms |
+| **Ascend-SACT/nanogpt_ascend** (`GPT-2 124M`) | `P=256, G=64` | `1.61s` | 86.96 (orig `model.py`) | **844.22** | **9.71×** | Unmodified `Ascend-SACT` code + tied weights; `P=512`: **852.94 tok/s (9.55×)** |
+
+> \* `Qwen/Qwen3-0.6B` is officially 596M with tied embeddings; when loaded under `transformers 5.2.0` in this run, `lm_head.weight` and `embed_tokens.weight` were materialized separately (`751.63M` summed parameters in JSON).
+> **BF16 accuracy note**: On a single real prompt (64 greedy steps), `Qwen3-0.6B`, `Qwen2.5-0.5B-Instruct`, and `GPT-2 124M` matched their baselines at `64/64`, `17/64`, and `9/64` token positions respectively, with 16-step teacher-forced logits `max_abs` of `0.281`, `0.344`, and `1.0`. The divergence causes for the latter two under BF16 remain to be analyzed with multi-prompt and FP32 comparisons. Note also that the recorded HF baseline runs computed full-sequence logits whereas InferGen used `last=True`; `benchmarks/bench_real_models.py` now enables `logits_to_keep=1` for HF baselines on future runs.
+
+### 2. Custom & Long-Tail Architectures (Synthetic Configs)
+
+Synthetic weights (`transformers 5.13.0`, `BF16`, full JSON in [benchmarks/ascend950_comprehensive.json](./benchmarks/ascend950_comprehensive.json)) validating architectures that lack native serving-engine support:
 
 | Model (Synthetic Config) | Architecture | Workload | Baseline (tok/s) | InferGen-Ascend (tok/s) | Speedup | Highlight |
 | :--- | :--- | :--- | ---: | ---: | ---: | :--- |
-| **Qwen3-style (418M)** | Unmodified HF `Qwen3ForCausalLM` | `P=256, G=64` | 49.53 (recompute) | **292.92** | **5.91×** | `7.99s` compile, zero model edits |
-| **Qwen3-style (418M)** | Unmodified HF `Qwen3ForCausalLM` | `P=2048, G=64` | 12.36 (recompute) | **208.51** | **16.88×** | `56` packed linears, `113` fused RMSNorms |
-| **Qwen2-style (415M)** | Unmodified HF `Qwen2ForCausalLM` | `P=2048, G=64` | 18.55 (recompute) | **252.35** | **13.61×** | `5.99s` compile, `48` packed linears |
 | **FireRedAED-style Decoder (218M)** | Encoder-Decoder (decoder-only) | `Enc=500, G=256` | 65.79 (handwritten Eager KV) | **528.09** | **8.03×** | `12.59×` vs recompute (`41.94 tok/s`); cross-attn K/V hoisted |
 | **LinearHybrid-Small** | Conv1d + LinearAttn + FullAttn | `P=512, G=128` | 77.91 (recompute) | **1572.60** | **20.18×** | Constant `18 KB` conv window & `384 KB` linear state |
 | **Gemma3n-SharedKV** | Cross-layer KV sharing | `P=512, G=128` | 45.49 (recompute) | **734.20** | **16.14×** | Deduplicates KV (50% lower theoretical KV buffer on this config) |
 | **Ouro-Looped** | 6 layers × 4 loops (24 eff.) | `P=512, G=128` | 27.09 (recompute) | **459.41** | **16.96×** | Auto-derived `48` history slots |
 
-### Why Graph Capture & Fusion Matter on Ascend (`CosyQwen-0.5B`, `P=512, G=128`)
+### Why Graph Capture & Fusion Matter on Ascend (`CosyQwen-0.5B`-style synthetic `387M`, `P=512, G=128`)
 
-| Batch | Full Recompute | Eager Incremental | + FX Fusion (Eager) | + `NPUGraph` (Unfused) | **FX Fusion + `NPUGraph`** | Total Speedup |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `B=1` | 28.00 | 27.05 | 44.46 | 313.04 | **403.39 tok/s** | **14.41×** |
-| `B=8` | 212.22 | 209.22 | 306.75 | 1717.61 | **1956.34 tok/s** | **9.22×** |
+| Batch | Full Recompute | Eager Incremental | + FX Fusion (Eager) | Static Buffer (Eager) | + `NPUGraph` (Unfused) | **FX Fusion + `NPUGraph`** | Total Speedup |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `B=1` | 28.00 | 27.05 | 44.46 | 29.60 | 313.04 | **403.39 tok/s** | **14.41×** |
+| `B=8` | 212.22 | 209.22 | 306.75 | 212.44 | 1717.61 | **1956.34 tok/s** | **9.22×** |
 
 - **Shared-Prefix Cache Hit** (8 concurrent requests sharing a `2048`-token cached prefix, batched `64`-token suffix prefill): `0.1148s` → `0.0486s` (**2.36×** speedup).
 
@@ -126,7 +140,8 @@ tests/
   test_ascend_adaptation.py  # Ascend fusion, hoisting, edge-case, and graph runner tests
   rules.py, states.py        # Core incremental compiler & state management tests
 benchmarks/
-  bench_ascend_comprehensive.py  # Full benchmark suite (HF, long-tail, ablation, prefix reuse)
+  bench_real_models.py           # Real pretrained checkpoint benchmark (HF DynamicCache & nanogpt_ascend)
+  bench_ascend_comprehensive.py  # Custom/long-tail, ablation, and prefix-reuse suite
   bench_small_models.py          # Lightweight small-model benchmark
 scripts/
   run_ascend_container.sh        # Cross-generation (A2/A3/A5) container launcher

@@ -1,7 +1,9 @@
+import threading
 import torch, operator, math
 from . import runtime as rt
 
 A = torch.ops.aten
+_META_EXPORT_LOCK = threading.Lock()
 
 
 class Unsupported(ValueError):
@@ -76,36 +78,74 @@ def export(source, args):
     orig_buffers = dict(source.named_buffers(remove_duplicate=False))
     saved_p, saved_b = {}, {}
     meta_p_map, meta_b_map = {}, {}
-    for mod in source.modules():
-        for k, v in list(mod._parameters.items()):
-            if v is not None:
-                saved_p[(mod, k)] = v
-                vid = id(v)
-                if vid not in meta_p_map:
-                    meta_p_map[vid] = torch.nn.Parameter(
-                        torch.empty(v.shape, dtype=v.dtype, device="meta"),
-                        requires_grad=False,
-                    )
-                mod._parameters[k] = meta_p_map[vid]
-        for k, v in list(mod._buffers.items()):
-            if v is not None:
-                saved_b[(mod, k)] = v
-                vid = id(v)
-                if vid not in meta_b_map:
-                    meta_b_map[vid] = torch.empty(v.shape, dtype=v.dtype, device="meta")
-                mod._buffers[k] = meta_b_map[vid]
-    meta_args = tuple(
-        torch.empty(a.shape, dtype=a.dtype, device="meta") for a in args
-    )
-    try:
-        gm = torch.export.export(
-            source.eval(), meta_args, dynamic_shapes=dims, strict=False
-        ).module()
-    finally:
-        for (mod, k), v in saved_p.items():
-            mod._parameters[k] = v
-        for (mod, k), v in saved_b.items():
-            mod._buffers[k] = v
+    orig_is_autocast = getattr(torch, "is_autocast_enabled", None)
+    orig_autocast = getattr(torch, "autocast", None)
+
+    def _safe_is_autocast_enabled(device_type=None):
+        if device_type == "meta":
+            return False
+        if device_type is None:
+            return orig_is_autocast()
+        return orig_is_autocast(device_type)
+
+    class _NoopCtx:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def _safe_autocast(device_type, *a, **kw):
+        if device_type == "meta":
+            enabled = kw.get("enabled", True if len(a) < 2 else a[1])
+            if enabled:
+                raise Unsupported(
+                    "torch.autocast(device_type='meta', enabled=True) is not supported during meta export."
+                )
+            return _NoopCtx()
+        return orig_autocast(device_type, *a, **kw)
+
+    with _META_EXPORT_LOCK:
+        try:
+            for mod in source.modules():
+                for k, v in list(mod._parameters.items()):
+                    if v is not None:
+                        saved_p[(mod, k)] = v
+                        vid = id(v)
+                        if vid not in meta_p_map:
+                            meta_p_map[vid] = torch.nn.Parameter(
+                                torch.empty(v.shape, dtype=v.dtype, device="meta"),
+                                requires_grad=False,
+                            )
+                        mod._parameters[k] = meta_p_map[vid]
+                for k, v in list(mod._buffers.items()):
+                    if v is not None:
+                        saved_b[(mod, k)] = v
+                        vid = id(v)
+                        if vid not in meta_b_map:
+                            meta_b_map[vid] = torch.empty(
+                                v.shape, dtype=v.dtype, device="meta"
+                            )
+                        mod._buffers[k] = meta_b_map[vid]
+            meta_args = tuple(
+                torch.empty(a.shape, dtype=a.dtype, device="meta") for a in args
+            )
+            if orig_is_autocast is not None:
+                torch.is_autocast_enabled = _safe_is_autocast_enabled
+            if orig_autocast is not None:
+                torch.autocast = _safe_autocast
+            gm = torch.export.export(
+                source.eval(), meta_args, dynamic_shapes=dims, strict=False
+            ).module()
+        finally:
+            if orig_is_autocast is not None:
+                torch.is_autocast_enabled = orig_is_autocast
+            if orig_autocast is not None:
+                torch.autocast = orig_autocast
+            for (mod, k), v in saved_p.items():
+                mod._parameters[k] = v
+            for (mod, k), v in saved_b.items():
+                mod._buffers[k] = v
     _rebind_module_tensors(gm, orig_params, orig_buffers, orig_device)
     # Rewrite any device='meta' literal kwargs captured during meta export back to orig_device.
     for n in gm.graph.nodes:
@@ -490,13 +530,13 @@ def lower(root, last=False, n_tok=None):
                 ),
                 n,
             )
-        elif op == "split_with_sizes":
-            require(a[2] % len(shape(a[0])) != axis(a[0]), n)
-        elif op == "chunk":
+        elif op in ("split_with_sizes", "split", "chunk"):
             dim = a[2] if len(a) > 2 else 0
             require(dim % len(shape(a[0])) != axis(a[0]), n)
-        elif op == "rms_norm":
+        elif op in ("rms_norm", "layer_norm"):
             require(axis(a[0]) < len(shape(a[0])) - len(a[1]), n)
+        elif op == "dropout":
+            require(len(a) >= 3 and a[2] is False, n)
         elif op == "linear":
             require(axis(a[0]) != len(shape(a[0])) - 1, n)
         elif op == "mean":

@@ -1,0 +1,145 @@
+{
+  "device": "npu (Ascend950DT_9592)",
+  "dtype": "torch.bfloat16",
+  "results": [
+    {
+      "model": "Qwen/Qwen3-0.6B",
+      "transformers_version": "5.2.0",
+      "num_params_m": 751.63,
+      "compile_sec": 8.163,
+      "graph_capture_sec": 0.581,
+      "fuse_stats": {
+        "packed_linear_groups": 56,
+        "packed_linear_main": 56,
+        "packed_linear_cond": 0,
+        "rmsnorm_fused": 113
+      },
+      "graph_backend": "npu-graph",
+      "real_prompt_greedy_match_vs_hf_cache": "64/64",
+      "teacher_forced_logits_max_abs": 0.28125,
+      "sample_output_preview": " what is the difference between the two approaches, and how does each contribute to the overall performance of the model",
+      "scaling": [
+        {
+          "prompt_len": 256,
+          "gen_len": 64,
+          "hf_recompute_tps": 52.73,
+          "hf_dynamic_cache_tps": 53.13,
+          "infergen_fused_graph_tps": 272.57,
+          "speedup_vs_hf_recompute": 5.17,
+          "speedup_vs_hf_dynamic_cache": 5.13,
+          "graph_backend": "npu-graph"
+        },
+        {
+          "prompt_len": 1024,
+          "gen_len": 64,
+          "hf_recompute_tps": 51.11,
+          "hf_dynamic_cache_tps": 53.71,
+          "infergen_fused_graph_tps": 236.76,
+          "speedup_vs_hf_recompute": 4.63,
+          "speedup_vs_hf_dynamic_cache": 4.41,
+          "graph_backend": "npu-graph"
+        },
+        {
+          "prompt_len": 2048,
+          "gen_len": 64,
+          "hf_recompute_tps": 13.48,
+          "hf_dynamic_cache_tps": 39.97,
+          "infergen_fused_graph_tps": 180.32,
+          "speedup_vs_hf_recompute": 13.37,
+          "speedup_vs_hf_dynamic_cache": 4.51,
+          "graph_backend": "npu-graph"
+        }
+      ]
+    },
+    {
+      "model": "Qwen/Qwen2.5-0.5B-Instruct",
+      "transformers_version": "5.2.0",
+      "num_params_m": 494.03,
+      "compile_sec": 6.037,
+      "graph_capture_sec": 0.27,
+      "fuse_stats": {
+        "packed_linear_groups": 48,
+        "packed_linear_main": 48,
+        "packed_linear_cond": 0,
+        "rmsnorm_fused": 49
+      },
+      "graph_backend": "npu-graph",
+      "real_prompt_greedy_match_vs_hf_cache": "17/64",
+      "teacher_forced_logits_max_abs": 0.34375,
+      "sample_output_preview": "   1. Automatic KV-cache compilation:     - The compiler can optimize the model's operations by caching frequently used ",
+      "scaling": [
+        {
+          "prompt_len": 256,
+          "gen_len": 64,
+          "hf_recompute_tps": 17.89,
+          "hf_dynamic_cache_tps": 19.87,
+          "infergen_fused_graph_tps": 303.28,
+          "speedup_vs_hf_recompute": 16.95,
+          "speedup_vs_hf_dynamic_cache": 15.27,
+          "graph_backend": "npu-graph"
+        },
+        {
+          "prompt_len": 1024,
+          "gen_len": 64,
+          "hf_recompute_tps": 18.18,
+          "hf_dynamic_cache_tps": 20.62,
+          "infergen_fused_graph_tps": 276.25,
+          "speedup_vs_hf_recompute": 15.2,
+          "speedup_vs_hf_dynamic_cache": 13.4,
+          "graph_backend": "npu-graph"
+        },
+        {
+          "prompt_len": 2048,
+          "gen_len": 64,
+          "hf_recompute_tps": 18.66,
+          "hf_dynamic_cache_tps": 19.11,
+          "infergen_fused_graph_tps": 247.19,
+          "speedup_vs_hf_recompute": 13.25,
+          "speedup_vs_hf_dynamic_cache": 12.93,
+          "graph_backend": "npu-graph"
+        }
+      ]
+    },
+    {
+      "model": "Ascend-SACT/nanogpt_ascend (GPT-2 124M)",
+      "num_params_m": 124.44,
+      "compile_sec": 1.609,
+      "fuse_stats": {
+        "packed_linear_groups": 0,
+        "packed_linear_main": 0,
+        "packed_linear_cond": 0,
+        "rmsnorm_fused": 0
+      },
+      "graph_backend": "npu-graph",
+      "real_prompt_greedy_match_vs_orig": "9/64",
+      "teacher_forced_logits_max_abs": 1.0,
+      "sample_output_preview": " the authors noted that the LLM algorithm is not a perfect match for the current LLM implementation, and that the curren",
+      "scaling": [
+        {
+          "prompt_len": 128,
+          "gen_len": 64,
+          "orig_nanogpt_tps": 88.66,
+          "infergen_fused_graph_tps": 841.94,
+          "speedup_vs_orig": 9.5,
+          "graph_backend": "npu-graph"
+        },
+        {
+          "prompt_len": 256,
+          "gen_len": 64,
+          "orig_nanogpt_tps": 86.96,
+          "infergen_fused_graph_tps": 844.22,
+          "speedup_vs_orig": 9.71,
+          "graph_backend": "npu-graph"
+        },
+        {
+          "prompt_len": 512,
+          "gen_len": 64,
+          "orig_nanogpt_tps": 89.34,
+          "infergen_fused_graph_tps": 852.94,
+          "speedup_vs_orig": 9.55,
+          "graph_backend": "npu-graph"
+        }
+      ]
+    }
+  ]
+}
