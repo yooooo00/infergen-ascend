@@ -1,0 +1,56 @@
+{
+  "device": "npu (Ascend950DT_9592)",
+  "dtype": "bfloat16",
+  "results": [
+    {
+      "model": "Qwen/Qwen3-0.6B",
+      "rows": [
+        {
+          "prompt_len": 256,
+          "gen_len": 64,
+          "hf_dynamic_eager_tps": 52.15,
+          "hf_dynamic_compile_error": "RuntimeError: capture_end:../torch_npu/csrc/core/npu/NPUGraph.cpp:238 NPU function error: c10_npu::acl::AclmdlRICaptureEnd(capture_stream_, &model_ri), error code is 107025\n[ERROR] 2026-12-20-17:42:40 (PID:1, Devic",
+          "hf_static_compile_error": "RuntimeError: capture_end:../torch_npu/csrc/core/npu/NPUGraph.cpp:238 NPU function error: c10_npu::acl::AclmdlRICaptureEnd(capture_stream_, &model_ri), error code is 107025\n[ERROR] 2026-12-20-17:42:49 (PID:1, Device:0, RankID:-1) ERR00100 PTA call acl ap",
+          "infergen_ascend_tps": 253.37
+        },
+        {
+          "prompt_len": 1024,
+          "gen_len": 64,
+          "hf_dynamic_eager_tps": 54.33,
+          "hf_dynamic_compile_error": "RuntimeError: capture_end:../torch_npu/csrc/core/npu/NPUGraph.cpp:238 NPU function error: c10_npu::acl::AclmdlRICaptureEnd(capture_stream_, &model_ri), error code is 107025\n[ERROR] 2026-12-20-17:43:07 (PID:1, Devic",
+          "hf_static_compile_error": "RuntimeError: capture_end:../torch_npu/csrc/core/npu/NPUGraph.cpp:238 NPU function error: c10_npu::acl::AclmdlRICaptureEnd(capture_stream_, &model_ri), error code is 107025\n[ERROR] 2026-12-20-17:43:16 (PID:1, Device:0, RankID:-1) ERR00100 PTA call acl ap",
+          "infergen_ascend_tps": 220.47
+        }
+      ]
+    },
+    {
+      "model": "Ascend-SACT/nanogpt_ascend (GPT-2 124M)",
+      "rows": [
+        {
+          "prompt_len": 128,
+          "gen_len": 64,
+          "orig_eager_tps": 288.71,
+          "orig_compile_npugraph_ex_error": "RuntimeError: capture_end:../torch_npu/csrc/core/npu/NPUGraph.cpp:238 NPU function error: c10_npu::acl::AclmdlRICaptureEnd(capture_stream_, &model_ri), error code is 107025\n[ERROR] 2026-12-20-17",
+          "orig_compile_inductor_tps": 263.39,
+          "infergen_ascend_tps": 893.71
+        },
+        {
+          "prompt_len": 256,
+          "gen_len": 64,
+          "orig_eager_tps": 300.86,
+          "orig_compile_npugraph_ex_tps": 252.39,
+          "orig_compile_inductor_tps": 267.14,
+          "infergen_ascend_tps": 882.81
+        },
+        {
+          "prompt_len": 512,
+          "gen_len": 64,
+          "orig_eager_tps": 278.88,
+          "orig_compile_npugraph_ex_tps": 304.02,
+          "orig_compile_inductor_tps": 300.01,
+          "infergen_ascend_tps": 890.72
+        }
+      ]
+    }
+  ]
+}

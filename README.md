@@ -46,6 +46,8 @@ Isolated single-card **Ascend 950DT** runs (`vLLM-Ascend v0.30.0.post2-a5` with 
 | **Qwen/Qwen3-4B** | `P=256` | 40.89 tok/s | **115.68 tok/s** (compile `11.3s`) | 176.83 tok/s (init `40.7s`) | **65.4%** | **2.83×** |
 | **Qwen/Qwen3-4B** | `P=1024` | 40.67 tok/s | **94.64 tok/s** | 169.38 tok/s | **55.9%** | **2.33×** |
 
+> **Direct `torch.compile` probe** ([benchmarks/ascend950_torch_compile_probe.json](./benchmarks/ascend950_torch_compile_probe.json)): On Ascend 950DT (`CANN 9.2.0` / `torch_npu 2.10`), wrapping native HF `Qwen3-0.6B` (`DynamicCache` or `StaticCache`) directly with `torch.compile(backend="npugraph_ex")` fails graph capture (`107025`), and compiling cache-free `nanogpt_ascend` (`inductor` / `npugraph_ex`) hits Dynamo's `recompile_limit (8)` as sequence length grows (`252~304 tok/s` vs. `InferGen-Ascend` `883~894 tok/s`, **2.9×~3.4×** faster).
+
 ### 2. Additional Real Pretrained Checkpoints & Upstream Baselines
 
 Using official pretrained weights (`transformers 5.2.0`, `BF16`, `B=1`, random token prompts for throughput including prefill and excluding initial graph capture; full JSON in [benchmarks/ascend950_real_models.json](./benchmarks/ascend950_real_models.json)), comparing against unmodified HuggingFace `DynamicCache` (`use_cache=True`), HF recompute (`use_cache=False`), and unmodified [Ascend-SACT/nanogpt_ascend](https://gitcode.com/Ascend-SACT/nanogpt_ascend):
