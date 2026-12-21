@@ -4,11 +4,15 @@
 !/README.md
 !/README_UPSTREAM.md
 !/LICENSE*
+!/requirements.txt
+!/assets/
 !/benchmark.py
 !/infergen/
 !/tests/
 !/benchmarks/
 !/scripts/
+/assets/*
+!/assets/*.png
 /infergen/*
 !/infergen/*.py
 /tests/*

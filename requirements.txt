@@ -1,0 +1,7 @@
+# Core runtime & compiler requirements for InferGen-Ascend
+# On Huawei Ascend NPU, install torch_npu matching your CANN & PyTorch version (>= 2.5).
+torch>=2.5.0
+transformers>=4.51.0
+accelerate>=1.0.0
+huggingface_hub>=0.25.0
+safetensors>=0.4.5

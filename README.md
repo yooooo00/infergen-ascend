@@ -33,6 +33,8 @@ Requires **PyTorch / `torch_npu >= 2.5`** (for `torch.export.Dim.AUTO`).
 
 ## Benchmarks
 
+![InferGen-Ascend Ascend 950DT Benchmarks](./assets/ascend950_benchmark.png)
+
 Measured on a single **Ascend 950DT** card (`CANN 9.2.0`, `torch_npu 2.10.0.post7`, `BF16`). Compiler numerical equivalence on small FP32 test models is verified in `tests/test_ascend_adaptation.py` (`atol=1e-4`, observed `max_abs <= 1e-6`) and `tests/rules.py` (`max_abs <= 1.5e-6`).
 
 ### 1. Side-by-Side Comparison with `vLLM-Ascend` (Real Pretrained Weights)
@@ -96,6 +98,14 @@ Synthetic weights (`transformers 5.13.0`, `BF16`, full JSON in [benchmarks/ascen
 > **Takeaway**: On high-throughput NPUs, small-model Eager KV-cache decoding is bound by host dispatch latency. Combining automatic incremental lowering with FX fusion and `NPUGraph` capture is what unlocks `6× ~ 20×` speedups.
 
 ## Quick Start
+
+### 0. Install Dependencies
+
+Install `torch` / `torch_npu` (>= 2.5) matching your Ascend CANN stack, then:
+
+```bash
+pip install -r requirements.txt
+```
 
 ### 1. Minimal Integration Template
 
